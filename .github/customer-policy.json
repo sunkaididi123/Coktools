@@ -1,0 +1,9 @@
+{
+  "repository": "sunkaididi123/Coktools",
+  "upstream": "jlcodes99/cockpit-tools",
+  "branch": "customer",
+  "productName": "Coktools",
+  "identifier": "com.sunkaididi123.coktools",
+  "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZEODlGRkVBQzdFNUZBMzUKUldRMSt1WEg2ditKL1pCcG5ETjgrazY1SkhEclVQdGFEdGN4MVRqTmtGTHNjc3VUYzBLK3VyRnIK",
+  "endpoint": "https://github.com/sunkaididi123/Coktools/releases/latest/download/latest.json"
+}

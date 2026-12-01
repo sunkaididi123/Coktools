@@ -1,7 +1,13 @@
 name: Coktools Windows release
 on:
+  schedule:
+    - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
+      sync_upstream:
+        description: Check and merge the latest official stable release
+        type: boolean
+        default: true
       publish:
         description: Publish signed installer to GitHub Releases
         type: boolean
@@ -11,53 +17,88 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: customer-release-${{ github.ref }}
+  group: coktools-windows-release
   cancel-in-progress: false
 jobs:
   windows:
+    if: github.repository == 'sunkaididi123/Coktools'
     runs-on: windows-latest
+    timeout-minutes: 120
     permissions:
       contents: write
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Validate signing configuration and release tag
+      - name: Test customer synchronization and advertisement guards
+        run: node --test scripts/customer-automation.test.cjs
+      - name: Check upstream and prepare customer source
+        id: source
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYNC_UPSTREAM: ${{ inputs.sync_upstream }}
+        run: |
+          $sync = $env:GITHUB_EVENT_NAME -eq 'schedule' -or $env:SYNC_UPSTREAM -eq 'true'
+          if ($sync) {
+            if ($env:GITHUB_REF -ne 'refs/heads/customer') { throw 'Automatic sync must run on the customer branch.' }
+            node scripts/customer-sync.cjs
+          } else {
+            node scripts/customer-sync.cjs --manual
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Source preparation failed. Nothing will be published.' }
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.source.outputs.ready == 'true'
+      - uses: Swatinem/rust-cache@v2
+        if: steps.source.outputs.ready == 'true'
+      - name: Validate signing configuration and release tag
+        if: steps.source.outputs.ready == 'true'
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
           if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { throw 'Configure the updater signing secrets first.' }
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw 'Tag must match package.json version.' }
           "CUSTOMER_VERSION=$version" >> $env:GITHUB_ENV
       - run: npm ci --no-audit --no-fund
+        if: steps.source.outputs.ready == 'true'
       - name: Build signed Windows installer
+        if: steps.source.outputs.ready == 'true'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npm run tauri -- build --bundles nsis -- --locked
       - name: Verify customer UI and stage release
+        if: steps.source.outputs.ready == 'true'
         run: |
           node scripts/customer-verify.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Customer UI verification failed. No release assets will be staged.' }
           node scripts/customer-release.cjs target/release/bundle/nsis customer-release
+          if ($LASTEXITCODE -ne 0) { throw 'Release staging failed.' }
+          node scripts/customer-check-signature.cjs customer-release src-tauri/tauri.conf.json
+          if ($LASTEXITCODE -ne 0) { throw 'Updater signature verification failed. Nothing will be published.' }
       - uses: actions/upload-artifact@v4
+        if: steps.source.outputs.ready == 'true'
         with:
           name: Coktools-${{ env.CUSTOMER_VERSION }}-windows-x64
           path: customer-release/*
           if-no-files-found: error
       - name: Publish release
-        if: github.ref_type == 'tag' || inputs.publish == true
+        if: steps.source.outputs.ready == 'true' && (github.event_name == 'schedule' || github.ref_type == 'tag' || inputs.publish == true)
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          $tag = "v$env:CUSTOMER_VERSION"
-          $notes = 'Coktools 客户版：移除顶部推广条和显示开关，保留独立的签名更新功能。基于 Cockpit Tools；原作者 jlcodes。'
-          [IO.File]::WriteAllText('release-notes.txt', $notes, [Text.UTF8Encoding]::new($false))
-          $assets = Get-ChildItem customer-release -File | ForEach-Object FullName
-          gh release create $tag @assets --repo sunkaididi123/Coktools --target $env:GITHUB_SHA --title "Coktools $env:CUSTOMER_VERSION" --notes-file release-notes.txt
-          if ($LASTEXITCODE -ne 0) { throw 'Release publication failed.' }
+          SOURCE_CHANGED: ${{ steps.source.outputs.changed }}
+          EXPECTED_CUSTOMER_HEAD: ${{ steps.source.outputs.expected_head }}
+        run: node scripts/customer-publish.cjs
+      - name: Report no new release
+        if: steps.source.outputs.ready == 'false'
+        shell: pwsh
+        run: '"Official stable version is already published as a customer release. No installation package was changed." >> $env:GITHUB_STEP_SUMMARY'
