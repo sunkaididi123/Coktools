@@ -511,13 +511,6 @@
       "fullDesc": "切号时在本机 {{platform}} 账号间合并本地会话与恢复状态；仅读写本地文件，不上传会话内容。",
       "workspaceDesc": "切号时在本机 {{platform}} 账号间复制并合并 workspace 会话索引与恢复状态；不修改加密的 Builder/Agent 会话数据库，也不上传内容。"
     },
-    "topRightAd": {
-      "ariaLabel": "全局右上角广告位",
-      "badge": "广告",
-      "title": "右上角广告位",
-      "desc": "该区域在所有页面右上角固定展示，适合投放活动信息或品牌广告。",
-      "action": "查看详情"
-    },
     "shared": {
       "quotaCategories": {
         "other": "其他",
@@ -1648,8 +1641,6 @@
       "dataDirPending": "重启后，Cockpit Tools 将读取 {{path}} 中的数据。",
       "dataDirPendingDefault": "重启后将使用默认目录。",
       "dataDirEnvironment": "当前启动使用 COCKPIT_TOOLS_DATA_DIR 指定的目录。",
-      "topRightAdVisible": "显示顶部推广",
-      "topRightAdVisibleDesc": "关闭后隐藏应用顶部推广位。",
       "opencodeTitle": "OpenCode 联动",
       "opencodeAuthOverwrite": "切换 Codex 时覆盖 OpenCode 登录信息",
       "opencodeAuthOverwriteDesc": "关闭后仅切换 Codex，不会改写 OpenCode 当前登录态",

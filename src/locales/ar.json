@@ -775,13 +775,6 @@
       "fullDesc": "عند تبديل الحساب، يدمج الجلسات المحلية وحالة الاستعادة بين حسابات {{platform}} على هذا الجهاز. تبقى الملفات محلية ولا يتم رفع المحتوى.",
       "workspaceDesc": "عند تبديل الحساب، ينسخ ويدمج فهارس جلسات workspace وحالة الاستعادة بين حسابات {{platform}} على هذا الجهاز. لا يتم تعديل قاعدة جلسات Builder/Agent المشفرة ولا رفع أي محتوى."
     },
-    "topRightAd": {
-      "ariaLabel": "موضع إعلان عام أعلى اليمين",
-      "badge": "إعلان",
-      "title": "موضع الإعلان أعلى اليمين",
-      "desc": "تُثبَّت هذه المنطقة في أعلى يمين جميع الصفحات لعرض الحملات أو إعلانات العلامة التجارية.",
-      "action": "عرض التفاصيل"
-    },
     "appName": "Cockpit Tools​",
     "collapse": "طي",
     "confirmDelete": "تأكيد الحذف",
@@ -1438,8 +1431,6 @@
       "dataDirPending": "بعد إعادة التشغيل، سيقرأ Cockpit Tools البيانات من {{path}}.",
       "dataDirPendingDefault": "بعد إعادة التشغيل، سيستخدم Cockpit Tools المجلد الافتراضي.",
       "dataDirEnvironment": "يستخدم التشغيل الحالي المجلد المحدد بواسطة COCKPIT_TOOLS_DATA_DIR.",
-      "topRightAdVisible": "إظهار الترويج العلوي",
-      "topRightAdVisibleDesc": "إخفاء موضع الترويج العلوي داخل التطبيق. لا تتأثر صفحة الرعاة.",
       "opencodeTitle": "تكامل OpenCode",
       "opencodeRestart": "إعادة تشغيل OpenCode عند تبديل Codex",
       "opencodeRestartDesc": "مزامنة معلومات حساب Codex في OpenCode",

@@ -775,13 +775,6 @@
       "fullDesc": "Při přepnutí účtu sloučí místní relace a stav obnovení mezi účty {{platform}} v tomto zařízení. Soubory zůstávají místní a obsah se neodesílá.",
       "workspaceDesc": "Při přepnutí účtu zkopíruje a sloučí indexy relací workspace a stav obnovení mezi účty {{platform}} v tomto zařízení. Šifrovaná databáze relací Builder/Agent se nemění a obsah se neodesílá."
     },
-    "topRightAd": {
-      "ariaLabel": "Globální reklamní slot vpravo nahoře",
-      "badge": "REKLAMA",
-      "title": "Reklamní slot vpravo nahoře",
-      "desc": "Tato oblast je pevně umístěná vpravo nahoře na všech stránkách pro kampaně nebo brandové reklamy.",
-      "action": "Zobrazit podrobnosti"
-    },
     "appName": "Cockpit Tools​",
     "collapse": "Sbalit",
     "confirmDelete": "Potvrdit smazání",
@@ -1391,8 +1384,6 @@
       "dataDirPending": "Po restartu načte Cockpit Tools data z {{path}}.",
       "dataDirPendingDefault": "Po restartu použije Cockpit Tools výchozí adresář.",
       "dataDirEnvironment": "Při aktuálním spuštění se používá adresář určený proměnnou COCKPIT_TOOLS_DATA_DIR.",
-      "topRightAdVisible": "Zobrazit horní promo",
-      "topRightAdVisibleDesc": "Skryje horní promo pozici v aplikaci. Stránka sponzorů zůstane beze změny.",
       "opencodeTitle": "Integrace OpenCode",
       "opencodeRestart": "Restartovat OpenCode při přepnutí Codex",
       "opencodeRestartDesc": "Synchronizovat informace o účtu Codex v OpenCode",

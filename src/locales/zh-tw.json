@@ -775,13 +775,6 @@
         "failed": "接入 Codex 失败：{{error}}"
       }
     },
-    "topRightAd": {
-      "ariaLabel": "全域右上角廣告位",
-      "badge": "廣告",
-      "title": "右上角廣告位",
-      "desc": "此區域會固定顯示於所有頁面的右上角，適合投放活動資訊或品牌廣告。",
-      "action": "查看詳情"
-    },
     "appName": "Cockpit Tools",
     "collapse": "收合",
     "confirmDelete": "確認刪除",
@@ -1391,8 +1384,6 @@
       "dataDirPending": "重新啟動後，Cockpit Tools 將讀取 {{path}} 中的資料。",
       "dataDirPendingDefault": "重新啟動後將使用預設目錄。",
       "dataDirEnvironment": "目前啟動使用 COCKPIT_TOOLS_DATA_DIR 指定的目錄。",
-      "topRightAdVisible": "顯示頂部推廣",
-      "topRightAdVisibleDesc": "關閉後隱藏應用頂部推廣位，不影響贊助商頁面。",
       "opencodeTitle": "OpenCode 連動",
       "opencodeRestart": "切換 Codex 時自動重新啟動 OpenCode",
       "opencodeRestartDesc": "同步切換 OpenCode 裡的 Codex 帳號資訊",

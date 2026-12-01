@@ -1123,30 +1123,10 @@ pub async fn get_announcement_state() -> Result<AnnouncementState, String> {
     })
 }
 
+// Customer distribution: no top promotion payload is exposed, even when
+// remote announcements or a previous profile contain enabled advertisements.
 pub async fn get_top_right_ad_state() -> Result<TopRightAdState, String> {
-    let current_version = env!("CARGO_PKG_VERSION");
-    let locale = config::get_user_config().language.to_lowercase();
-    let raw_payload = load_announcements_raw().await?;
-    if !raw_payload.top_right_ads_enabled {
-        return Ok(TopRightAdState {
-            ad: None,
-            ads: Vec::new(),
-        });
-    }
-
-    let ad = filter_top_right_ad(
-        raw_payload.top_right_ad,
-        current_version,
-        &locale,
-        raw_payload.api_relay_enabled,
-    );
-    let ads = filter_top_right_ads(
-        raw_payload.top_right_ads,
-        current_version,
-        &locale,
-        raw_payload.api_relay_enabled,
-    );
-    Ok(TopRightAdState { ad, ads })
+    Ok(TopRightAdState { ad: None, ads: Vec::new() })
 }
 
 pub async fn get_sponsor_module_state() -> Result<SponsorModuleState, String> {
@@ -1186,7 +1166,6 @@ pub async fn force_refresh_sponsor_module() -> Result<SponsorModuleState, String
 }
 
 pub async fn force_refresh_top_right_ad() -> Result<TopRightAdState, String> {
-    remove_cache()?;
     get_top_right_ad_state().await
 }
 

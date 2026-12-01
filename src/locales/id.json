@@ -511,13 +511,6 @@
       "fullDesc": "Saat beralih akun, gabungkan sesi lokal dan status pemulihan antar akun {{platform}} di perangkat ini. Berkas tetap lokal dan konten tidak diunggah.",
       "workspaceDesc": "Saat beralih akun, salin dan gabungkan indeks sesi workspace serta status pemulihan antar akun {{platform}} di perangkat ini. Basis data sesi Builder/Agent yang terenkripsi tidak diubah dan konten tidak diunggah."
     },
-    "topRightAd": {
-      "ariaLabel": "Slot iklan kanan atas global",
-      "badge": "IKLAN",
-      "title": "Slot iklan kanan atas",
-      "desc": "Area ini ditampilkan secara tetap di kanan atas pada semua halaman untuk kampanye atau iklan merek.",
-      "action": "Lihat detail"
-    },
     "shared": {
       "quotaCategories": {
         "other": "Lainnya",
@@ -1449,8 +1442,6 @@
       "dataDirPending": "Setelah dimulai ulang, Cockpit Tools akan membaca data dari {{path}}.",
       "dataDirPendingDefault": "Setelah dimulai ulang, Cockpit Tools akan memakai direktori bawaan.",
       "dataDirEnvironment": "Sesi saat ini memakai direktori yang ditetapkan oleh COCKPIT_TOOLS_DATA_DIR.",
-      "topRightAdVisible": "Tampilkan promo atas",
-      "topRightAdVisibleDesc": "Sembunyikan slot promo atas di aplikasi. Halaman Sponsor tidak terpengaruh.",
       "opencodeTitle": "Integrasi OpenCode",
       "opencodeAuthOverwrite": "Timpa login OpenCode saat mengganti Codex",
       "opencodeAuthOverwriteDesc": "Jika dinonaktifkan, hanya Codex yang diganti dan OpenCode mempertahankan status login saat ini",

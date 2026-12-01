@@ -511,13 +511,6 @@
       "fullDesc": "Merge local sessions and restore state between {{platform}} accounts on this device when switching. Files stay local and session content is not uploaded.",
       "workspaceDesc": "Copy and merge workspace session indexes and restore state between {{platform}} accounts on this device when switching. The encrypted Builder/Agent session database is not modified, and no content is uploaded."
     },
-    "topRightAd": {
-      "ariaLabel": "Global top-right ad slot",
-      "badge": "AD",
-      "title": "Top-right ad slot",
-      "desc": "This area is fixed at the top-right across all pages for campaigns or brand ads.",
-      "action": "View details"
-    },
     "shared": {
       "quotaCategories": {
         "other": "Other",
@@ -1646,8 +1639,6 @@
       "dataDirPending": "After restarting, Cockpit Tools will read data from {{path}}.",
       "dataDirPendingDefault": "After restarting, Cockpit Tools will use the default directory.",
       "dataDirEnvironment": "The current launch uses the directory specified by COCKPIT_TOOLS_DATA_DIR.",
-      "topRightAdVisible": "Show top promo",
-      "topRightAdVisibleDesc": "Hide the top promo slot in the app. The Sponsors page is not affected.",
       "opencodeTitle": "OpenCode Integration",
       "opencodeAuthOverwrite": "Overwrite OpenCode login when switching Codex",
       "opencodeAuthOverwriteDesc": "When off, only Codex is switched and OpenCode keeps its current login state",

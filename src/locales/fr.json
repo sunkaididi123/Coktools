@@ -775,13 +775,6 @@
         "failed": "Échec de la connexion à Codex : {{error}}"
       }
     },
-    "topRightAd": {
-      "ariaLabel": "Emplacement publicitaire global en haut à droite",
-      "badge": "PUB",
-      "title": "Emplacement publicitaire en haut à droite",
-      "desc": "Cette zone est fixée en haut à droite sur toutes les pages pour les campagnes ou publicités de marque.",
-      "action": "Voir les détails"
-    },
     "appName": "Cockpit Tools​",
     "collapse": "Réduire",
     "confirmDelete": "Confirmer la suppression",
@@ -1391,8 +1384,6 @@
       "dataDirPending": "Après redémarrage, Cockpit Tools lira les données dans {{path}}.",
       "dataDirPendingDefault": "Après redémarrage, Cockpit Tools utilisera le dossier par défaut.",
       "dataDirEnvironment": "Le démarrage actuel utilise le dossier défini par COCKPIT_TOOLS_DATA_DIR.",
-      "topRightAdVisible": "Afficher la promo haute",
-      "topRightAdVisibleDesc": "Masque l’emplacement promotionnel supérieur dans l’application. La page Sponsors n’est pas affectée.",
       "opencodeTitle": "Intégration OpenCode",
       "opencodeRestart": "Redémarrer OpenCode lors du changement de Codex",
       "opencodeRestartDesc": "Synchroniser les informations du compte Codex dans OpenCode",
