@@ -139,6 +139,8 @@ jobs:
         if: steps.reuse.outputs.reused != 'true'
         with:
           shared-key: customer-${{ matrix.target }}
+          cache-on-failure: true
+          cache-workspace-crates: true
       - name: Install frontend dependencies
         if: steps.reuse.outputs.reused != 'true'
         run: npm ci --no-audit --no-fund
@@ -183,12 +185,19 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'macOS'
+        if: always() && runner.os == 'macOS'
         with:
           name: customer-smoke-${{ matrix.platform }}
           path: customer-*-smoke.json
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: failure() && runner.os == 'macOS'
+        with:
+          name: customer-candidate-${{ matrix.platform }}
+          path: customer-release/*
+          if-no-files-found: warn
+          retention-days: 2
 
   publish:
     needs: [prepare, build]

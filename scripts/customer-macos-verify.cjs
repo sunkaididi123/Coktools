@@ -30,9 +30,16 @@ run('codesign', ['--verify', '--deep', '--strict', app]);
 run('hdiutil', ['verify', path.resolve(directory, s.dmg)]);
 const smoke = path.join(temp, 'smoke'); fs.mkdirSync(smoke);
 fs.writeFileSync(path.join(smoke, 'frontend-smoke.allowed'), 'cockpit-frontend-smoke-v1\n');
-run(binary, ['--frontend-smoke-test', smoke], 90000);
+try {
+  run(binary, ['--frontend-smoke-test', smoke], 90000);
+} finally {
+  const evidenceFile = path.join(smoke, 'webview-evidence.json');
+  if (fs.existsSync(evidenceFile)) {
+    fs.copyFileSync(evidenceFile, path.resolve(`customer-${platform}-smoke.json`));
+    console.log(fs.readFileSync(evidenceFile, 'utf8'));
+  }
+}
 const evidence = readJson(path.join(smoke, 'webview-evidence.json'));
 assert.equal(evidence.status, 'Passed');
 assert.equal(evidence.frontendReady, true);
-fs.copyFileSync(path.join(smoke, 'webview-evidence.json'), path.resolve(`customer-${platform}-smoke.json`));
 console.log(`PASS: ${platform} app identity, native architecture, code signature, DMG, updater signature and embedded WebView.`);
