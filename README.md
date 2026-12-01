@@ -1,3 +1,11 @@
+# Coktools 客户版
+
+**客户安装包请从 [本仓库 Releases](https://github.com/sunkaididi123/Coktools/releases/latest) 下载。** 本分支移除了顶部推广和显示开关，并使用本仓库的签名更新通道。维护和打包方法见 [客户版发布说明](CUSTOMER_RELEASE.md)。
+
+下方保留上游 Cockpit Tools 的介绍、作者署名与许可说明；其中上游下载链接提供的是原版。原项目采用 CC BY-NC-SA 4.0，商业使用需要原作者单独书面授权。
+
+---
+
 # Cockpit Tools
 
 [English](README.en.md) · [Portuguese (BR)](README.pt-br.md) · [한국어](README.ko.md) · 简体中文
@@ -552,3 +560,4 @@ cockpit-cli api-service remove "服务成员账号ID" --json
 - 遵守相关服务条款和法律法规
 
 项目作者对因使用本项目而产生的任何直接或间接损失不承担责任。
+
