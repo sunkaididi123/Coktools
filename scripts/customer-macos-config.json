@@ -1,0 +1,9 @@
+{
+  "bundle": {
+    "macOS": {
+      "bundleName": "Coktools",
+      "signingIdentity": "-",
+      "infoPlist": "../scripts/customer-Info.plist"
+    }
+  }
+}

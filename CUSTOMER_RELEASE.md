@@ -4,7 +4,13 @@
 
 ## 客户安装
 
-从 [Releases](https://github.com/sunkaididi123/Coktools/releases/latest) 下载 `Coktools_版本号_x64-setup.exe`，适用于 Windows x64。
+从 [Releases](https://github.com/sunkaididi123/Coktools/releases/latest) 下载对应安装包：
+
+- Windows x64：`Coktools_版本号_x64-setup.exe`。
+- Mac M 系列芯片：`Coktools_版本号_aarch64.dmg`。
+- Mac Intel 芯片：`Coktools_版本号_x64.dmg`。
+
+Mac 安装时打开 DMG，把 Coktools 拖到“应用程序”。当前 Mac 客户版使用临时代码签名，未经 Apple Developer ID 签名和公证；首次打开可能需要在“系统设置 → 隐私与安全性”确认“仍要打开”。仅对确认来自本仓库且未被修改的安装包这样操作，不需要关闭整个系统的安全检查。安装说明随发布提供，详见 `scripts/customer-Mac-install.txt` 和 [Apple 说明](https://support.apple.com/zh-cn/102445)。
 
 顶部推广组件及设置中的显示开关已删除。后端推广接口固定返回空内容，即使已有配置曾打开顶部推广，也不会恢复显示。其他功能仍基于原项目。
 
@@ -12,15 +18,17 @@
 
 ## 自动跟进官方更新（已启用）
 
-GitHub Actions 工作流 `Coktools Windows release` 每小时第 17 分钟检查一次官方最新正式版。GitHub 排队可能造成延迟；发现更新后还需要完成编译，通常不会在官方发布的瞬间就到达客户。
+GitHub Actions 工作流 `Coktools customer release` 每小时第 17 分钟检查一次官方最新正式版。GitHub 排队可能造成延迟；发现更新后还需要完成编译，通常不会在官方发布的瞬间就到达客户。
 
-自动流程：检查 `jlcodes99/cockpit-tools` 的最新正式 Release → 按该标签的固定提交合并源码增量 → 保留客户版无顶部广告、无广告开关、独立更新地址和原签名公钥 → 运行检查并构建 Windows 安装包 → 检查编译后的界面 → 上传完整草稿 Release → 正式发布到本仓库。
+自动流程：检查 `jlcodes99/cockpit-tools` 的最新正式 Release → 按该标签的固定提交合并源码增量 → 保留客户版无顶部广告、无广告开关、独立更新地址和原签名公钥 → 从同一个候选提交分别构建 Windows x64、Mac ARM64 和 Mac Intel → 检查界面、Mac 原生架构与代码签名、更新签名及校验和 → 三个平台全部成功后上传完整草稿 Release → 正式发布到本仓库。
+
+首次补充 Mac 版本时，复用已发布的同版本 Windows 安装包并校验 GitHub 摘要与更新签名，禁止改变现有 Windows 下载地址、签名或任何安装包字节。新增 Mac 文件全部上传成功后，才扩充 `latest.json` 中的 Mac 平台信息。后续新版本统一等待三个平台成功后发布。Mac 和 Windows 共用一个更新地址，但分别下载适合各自系统和架构的更新包。
 
 客户端保持“启动及每小时自动检查、提醒后由客户点击安装”的方式。默认不开启自动下载安装，不会为此次仓库自动化强制修改已有客户的设置。现有 1.5.5 客户版的更新地址已经指向本仓库，无需为了启用这项云端自动同步而重装。
 
 遇到源码合并冲突、顶部广告或开关重新出现、签名公钥变化、官方标签被重写、版本回退、构建失败时，工作流会失败并停止发布。客户继续使用上一份已验证的版本。原作者大幅调整结构时，需要维护者处理失败记录，不能保证所有未来版本都能无人工干预合并。
 
-当前基线记录在 `.github/customer-upstream.json`，固定发行配置在 `.github/customer-policy.json`。自动同步不引入上游发布工作流，也不会覆盖已经正式发布的同版本安装包。发布中断留下的草稿可在下一次任务中恢复；只有源码和安装包检查通过，才会更新客户分支和公开 Release。
+当前基线记录在 `.github/customer-upstream.json`，固定发行配置在 `.github/customer-policy.json`。自动同步不引入上游发布工作流，也不会覆盖已经正式发布的同版本安装包。Mac 名称、临时签名和 Info.plist 覆盖配置位于受保护的 `scripts/customer-*` 文件中。发布中断留下的草稿可在下一次任务中恢复；只有源码和三个平台安装包检查通过，才会更新客户分支和公开 Release。
 
 GitHub 对公开仓库有“60 天无仓库活动自动禁用定时工作流”的规则。如果官方长期没有更新、仓库也无其他活动，需要在 Actions 页面重新启用工作流。[GitHub 定时工作流说明](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
 
@@ -37,7 +45,9 @@ GitHub 对公开仓库有“60 天无仓库活动自动禁用定时工作流”�
 
 ## GitHub Actions 配置
 
-`.github/workflows/customer-release.yml` 支持每小时自动运行、手动运行和 `v*` 标签。定时任务发现新版本后会自动发布。手动运行默认勾选 `sync_upstream` 检查并合并官方正式版，但默认不发布；勾选 `publish` 才发布。取消 `sync_upstream` 可直接构建当前分支，用于人工维护后的验证或发布。官方版本已经发布成客户版时，自动检查会正常结束，不重复打包。
+`.github/workflows/customer-release.yml` 支持每小时自动运行、手动运行、`v*` 标签，以及客户自动化文件变更时运行。定时和 push 触发会自动发布通过检查的完整安装包。手动运行默认勾选 `sync_upstream` 检查并合并官方正式版，但默认不发布；勾选 `publish` 才发布。取消 `sync_upstream` 可直接构建当前分支，用于人工维护后的验证或发布。官方版本已经完整发布为三个平台的客户版时，自动检查会正常结束，不重复打包。
+
+手动维护跨平台发布时，优先使用上述工作流。脚本 `customer-artifacts.cjs stage` 为各平台整理文件，`merge` 合并三平台清单，`customer-check-artifacts.cjs --complete` 验证签名和完整性。早期 `customer-release.cjs` 仅用于 Windows 包，不能单独覆盖当前三平台的公开 `latest.json`。
 
 首次使用前，在仓库 Settings → Secrets and variables → Actions 中配置：
 

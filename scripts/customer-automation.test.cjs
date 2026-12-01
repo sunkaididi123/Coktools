@@ -6,6 +6,7 @@ const path = require('node:path');
 const { git, compare, version, applyRelease } = require('./customer-sync.cjs');
 const { verify } = require('./customer-verify.cjs');
 const { main: publish } = require('./customer-publish.cjs');
+const { signedParts } = require('./customer-test-fixtures.cjs');
 
 const policy = {
   repository: 'sunkaididi123/Coktools', upstream: 'jlcodes99/cockpit-tools', branch: 'customer',
@@ -135,7 +136,11 @@ test('source and compiled guards reject a replaced key and embedded advertisemen
 function publicationFixture(t) {
   const f = fixture(t);
   write(f.root, 'dist/assets/main.js', 'clean');
-  for (const name of ['Coktools_1.0.0_x64-setup.exe', 'Coktools_1.0.0_x64-setup.exe.sig', 'latest.json', 'SHA256SUMS.txt']) write(f.root, `customer-release/${name}`, 'test artifact');
+  const signed = signedParts(f.root);
+  const cfg = config('1.0.0'); cfg.plugins.updater.pubkey = signed.pubkey;
+  write(f.root, 'src-tauri/tauri.conf.json', cfg);
+  write(f.root, '.github/customer-policy.json', { ...policy, pubkey: signed.pubkey });
+  write(f.root, 'scripts/customer-Mac-install.txt', 'Mac installation instructions');
   return f;
 }
 test('published versions are never overwritten', t => {
@@ -156,7 +161,7 @@ test('a draft becomes public only after all assets upload successfully', t => {
   const f = publicationFixture(t); const calls = [];
   assert.throws(() => publish(f.root, { runGh: args => {
     calls.push(args);
-    if (args[1] === 'view') return null;
+    if (args[0] === 'api') return null;
     if (args[1] === 'upload') throw new Error('Upload interrupted');
     return '';
   } }), /Upload interrupted/);
@@ -168,7 +173,7 @@ test('a matching unpublished draft can resume upload and publication', t => {
   const sha = git(f.root, ['rev-parse', 'HEAD']);
   publish(f.root, { runGh: args => {
     calls.push(args);
-    return args[1] === 'view' ? JSON.stringify({ isDraft: true, targetCommitish: sha }) : '';
+    return args[0] === 'api' ? JSON.stringify({ draft: true, target_commitish: sha }) : '';
   } });
-  assert.deepEqual(calls.map(c => c[1]), ['view', 'upload', 'edit']);
+  assert.deepEqual(calls.slice(1).map(c => c[1]), ['upload', 'upload', 'upload', 'edit']);
 });
