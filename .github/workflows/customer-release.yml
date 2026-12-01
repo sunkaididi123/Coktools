@@ -14,6 +14,11 @@ on:
         default: false
   push:
     tags: ["v*"]
+    branches: ["customer"]
+    paths:
+      - '.github/workflows/customer-release.yml'
+      - '.github/customer-*.json'
+      - 'scripts/customer-*'
 permissions:
   contents: read
 concurrency:
@@ -45,7 +50,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SYNC_UPSTREAM: ${{ inputs.sync_upstream }}
         run: |
-          $sync = $env:GITHUB_EVENT_NAME -eq 'schedule' -or $env:SYNC_UPSTREAM -eq 'true'
+          $sync = $env:GITHUB_EVENT_NAME -eq 'schedule' -or $env:SYNC_UPSTREAM -eq 'true' -or ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF -eq 'refs/heads/customer')
           if ($sync) {
             if ($env:GITHUB_REF -ne 'refs/heads/customer') { throw 'Automatic sync must run on the customer branch.' }
             node scripts/customer-sync.cjs
