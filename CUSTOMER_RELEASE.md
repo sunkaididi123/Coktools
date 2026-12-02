@@ -18,7 +18,7 @@ Mac 安装时打开 DMG，把 Coktools 拖到“应用程序”。当前 Mac 客
 
 ## 自动跟进官方更新（已启用）
 
-GitHub Actions 工作流 `Coktools customer release` 每小时第 17 分钟检查一次官方最新正式版。GitHub 排队可能造成延迟；发现更新后还需要完成编译，通常不会在官方发布的瞬间就到达客户。
+GitHub Actions 工作流 `Coktools customer release` 每小时第 11 分钟检查一次官方最新正式版。GitHub 排队可能造成延迟；发现更新后还需要完成编译，通常不会在官方发布的瞬间就到达客户。
 
 自动流程：检查 `jlcodes99/cockpit-tools` 的最新正式 Release → 按该标签的固定提交合并源码增量 → 保留客户版无顶部广告、无广告开关、独立更新地址和原签名公钥 → 从同一个候选提交分别构建 Windows x64、Mac ARM64 和 Mac Intel → 检查界面、Mac 原生架构与代码签名、更新签名及校验和 → 三个平台全部成功后上传完整草稿 Release → 正式发布到本仓库。
 
