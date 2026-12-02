@@ -217,9 +217,6 @@ const TwoFactorAuthPage = lazy(() =>
 const ManualPage = lazy(() =>
   import('./pages/ManualPage').then((module) => ({ default: module.ManualPage })),
 );
-const ApiKeyFunPage = lazy(() =>
-  import('./pages/ApiKeyFunPage').then((module) => ({ default: module.ApiKeyFunPage })),
-);
 const InstancesPage = lazy(() =>
   import('./pages/InstancesPage').then((module) => ({ default: module.InstancesPage })),
 );
@@ -247,7 +244,6 @@ const LogViewerModal = lazy(() =>
 const ACTIVE_PAGE_STORAGE_KEY = 'agtools.active_page';
 const RENDERABLE_PAGE_VALUES: readonly Page[] = [
   'dashboard',
-  'api-relay',
   'overview',
   'antigravity-usage',
   'codex',
@@ -729,8 +725,6 @@ function MainApp() {
   useEffect(() => {
     void import('./services/mfaRecoveryService')
       .then(({ startMfaRecovery }) => startMfaRecovery())
-      .then(() => import('./services/apiKeyFunVault'))
-      .then(({ initializeApiKeyFunVault }) => initializeApiKeyFunVault())
       .catch(() => console.warn('[Storage] Could not initialize saved credentials'));
     void hydrateUserMemory().then((memory) => {
       const store = useSideNavLayoutStore.getState();
@@ -826,11 +820,8 @@ function MainApp() {
   const updatePromptPolicyRef = useRef(new UpdatePromptPolicy());
   const externalImportHandledAtRef = useRef<Map<string, number>>(new Map());
   const { showModal, closeModal } = useGlobalModal();
-  const sponsorModuleState = useSponsorStore((state) => state.state);
   const fetchSponsorModuleState = useSponsorStore((state) => state.fetchState);
-  const sponsorModuleInitialized = useSponsorStore((state) => state.initialized);
   const fetchRemoteConfigState = useRemoteConfigStore((state) => state.fetchState);
-  const sponsorEntryVisible = Boolean(sponsorModuleState.sponsorModule);
   const trayRefreshInFlightRef = useRef(false);
   const openPlatformLayoutModal = useCallback(() => {
     setPlatformLayoutRequestedGroupId(null);
@@ -1174,12 +1165,6 @@ function MainApp() {
       window.removeEventListener('sponsor-routes-updated', handleSponsorRoutesUpdated);
     };
   }, []);
-
-  useEffect(() => {
-    if (sponsorModuleInitialized && page === 'api-relay' && !sponsorEntryVisible) {
-      setCurrentPage('dashboard');
-    }
-  }, [page, sponsorEntryVisible, sponsorModuleInitialized]);
 
   useEffect(() => {
     if (sideNavLayoutMode !== 'classic' || sideNavClassicFirstSyncDone) {
@@ -3609,7 +3594,6 @@ function MainApp() {
         updateProgress={updateAction.progress}
         onUpdateActionClick={handleQuickUpdateActionClick}
         updateRemindersEnabled={updateRemindersEnabled}
-        sponsorEntryVisible={sponsorEntryVisible}
         onOpenLogViewer={() => setShowLogViewer(true)}
       />
 
@@ -3650,9 +3634,6 @@ function MainApp() {
               onOpenPlatformLayout={openPlatformLayoutModal}
               onEasterEggTriggerClick={handleBreakoutEntryTriggerClick}
             />
-          </VisibleBootPage>
-          <VisibleBootPage when={page === 'api-relay'}>
-            <ApiKeyFunPage />
           </VisibleBootPage>
           <VisibleBootPage when={page === 'overview'}>
             <AccountsPage onNavigate={setPage} />

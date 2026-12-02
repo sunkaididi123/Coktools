@@ -44,6 +44,21 @@ function fixture() {
   };
 }
 
+test('retired relay targets from saved navigation and tray events cannot open a page', async () => {
+  const h = fixture();
+  h.mount();
+  h.pending.resolve('api-relay');
+  h.tray('api-relay');
+  await settlePromises();
+  assert.deepEqual(h.targets, []);
+  h.config.resolve({ startup_page: 'dashboard' });
+  await settlePromises();
+  assert.deepEqual(h.defaults, ['dashboard']);
+  h.tray('codex');
+  assert.deepEqual(h.targets, ['codex']);
+  h.hook.unmount();
+});
+
 test('a delayed fixed startup page cannot override a restored request-log target', async () => {
   const h = fixture();
   h.mount();

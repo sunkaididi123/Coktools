@@ -2,12 +2,9 @@ import { Settings, Rocket, GaugeCircle, LayoutGrid, SlidersHorizontal, FileText,
 import { useTranslation } from 'react-i18next';
 import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import apiKeyFunIcon from '../../assets/icons/apikey-fun.png';
 import { Page } from '../../types/navigation';
 import { isMenuVisiblePlatform, PlatformId, PLATFORM_PAGE_MAP } from '../../types/platform';
 import {
-  API_RELAY_LAYOUT_ENTRY_ID,
-  ApiRelayLayoutEntryId,
   makePlatformEntryId,
   resolveGroupChildIcon,
   resolveGroupChildName,
@@ -23,8 +20,6 @@ import { useSideNavLayoutStore } from '../../stores/useSideNavLayoutStore';
 import { useGlobalModal } from '../../hooks/useGlobalModal';
 import { getPlatformLabel, renderPlatformIcon } from '../../utils/platformMeta';
 import { useRemoteConfigStore } from '../../stores/useRemoteConfigStore';
-import { useApiKeyFunCampaign } from '../../hooks/useApiKeyFunCampaign';
-import './SideNavCampaign.css';
 
 interface SideNavProps {
   page: Page;
@@ -37,7 +32,6 @@ interface SideNavProps {
   updateProgress: number;
   onUpdateActionClick: () => void;
   updateRemindersEnabled: boolean;
-  sponsorEntryVisible: boolean;
   onOpenLogViewer: () => void;
 }
 
@@ -46,11 +40,11 @@ interface FlyingRocket {
   x: number;
 }
 
-type SideNavEntryId = PlatformLayoutEntryId | ApiRelayLayoutEntryId;
+type SideNavEntryId = PlatformLayoutEntryId;
 
 interface SideNavEntry {
   id: SideNavEntryId;
-  kind: 'platform' | 'api-relay';
+  kind: 'platform';
   label: string;
   hidden: boolean;
   targetPlatformId: PlatformId | null;
@@ -94,18 +88,6 @@ const CLASSIC_NAV_SCALE_EPSILON = 0.004;
 const CLASSIC_NAV_SCROLL_EPSILON = 4;
 
 function renderEntryIcon(entry: SideNavEntry, size: number) {
-  if (entry.kind === 'api-relay') {
-    return (
-      <img
-        className="nav-item-icon"
-        src={apiKeyFunIcon}
-        alt=""
-        width={size}
-        height={size}
-      />
-    );
-  }
-
   if (entry.childIcon) {
     const { iconKind, iconCustomDataUrl, iconPlatformId } = entry.childIcon;
     return iconKind === 'custom' && iconCustomDataUrl ? (
@@ -159,11 +141,9 @@ export function SideNav({
   updateProgress,
   onUpdateActionClick,
   updateRemindersEnabled,
-  sponsorEntryVisible,
   onOpenLogViewer,
 }: SideNavProps) {
   const { t } = useTranslation();
-  const campaignActive = useApiKeyFunCampaign();
   const { showModal } = useGlobalModal();
   const [flyingRockets, setFlyingRockets] = useState<FlyingRocket[]>([]);
   const [showMore, setShowMore] = useState(false);
@@ -200,8 +180,6 @@ export function SideNav({
     hiddenEntryIds,
     sidebarEntryIds,
     platformGroups,
-    apiRelaySidebarVisible,
-    apiRelayEntryOrder,
   } = usePlatformLayoutStore();
   const remoteHiddenPlatformIds = useRemoteConfigStore((state) => state.hiddenPlatformIds);
 
@@ -219,7 +197,6 @@ export function SideNav({
       isMenuVisiblePlatform(platformId) && !remoteHiddenPlatformSet.has(platformId),
     [remoteHiddenPlatformSet],
   );
-  const apiRelayEntryVisible = sponsorEntryVisible && apiRelaySidebarVisible;
 
   const orderedEntries = useMemo<SideNavEntry[]>(() => {
     const platformEntries: SideNavEntry[] = orderedEntryIds
@@ -274,25 +251,8 @@ export function SideNav({
       })
       .filter((entry): entry is SideNavEntry => !!entry);
 
-    if (!apiRelayEntryVisible) {
-      return platformEntries;
-    }
-
-    const result = [...platformEntries];
-    const insertIndex = Math.max(0, Math.min(apiRelayEntryOrder, result.length));
-    result.splice(insertIndex, 0, {
-      id: API_RELAY_LAYOUT_ENTRY_ID,
-      kind: 'api-relay',
-      label: t('nav.apiRelay', '中转站'),
-      hidden: false,
-      targetPlatformId: null,
-      platformIds: [],
-      group: null,
-    });
-    return result;
+    return platformEntries;
   }, [
-    apiRelayEntryOrder,
-    apiRelayEntryVisible,
     orderedEntryIds,
     platformGroups,
     hiddenSet,
@@ -301,7 +261,7 @@ export function SideNav({
   ]);
 
   const sidebarVisibleEntries = useMemo(() => orderedEntries.flatMap((entry) => {
-    const visible = entry.kind === 'api-relay' || sidebarSet.has(entry.id as PlatformLayoutEntryId)
+    const visible = sidebarSet.has(entry.id as PlatformLayoutEntryId)
       ? [entry]
       : [];
     const group = entry.group;
@@ -331,10 +291,6 @@ export function SideNav({
   }, [setPage]);
 
   const navigateToEntry = useCallback((entry: SideNavEntry) => {
-    if (entry.kind === 'api-relay') {
-      setPage('api-relay');
-      return;
-    }
     if (entry.targetPlatformId) {
       navigateToPlatform(entry.targetPlatformId);
     }
@@ -352,9 +308,7 @@ export function SideNav({
     [sidebarMenuEntries],
   );
   let currentEntryId: SideNavEntryId | null = null;
-  if (page === 'api-relay') {
-    currentEntryId = API_RELAY_LAYOUT_ENTRY_ID;
-  } else if (currentPlatformId) {
+  if (currentPlatformId) {
     const individualEntryId = makePlatformEntryId(currentPlatformId);
     currentEntryId = sidebarMenuEntryIdSet.has(individualEntryId)
       ? individualEntryId
@@ -377,10 +331,7 @@ export function SideNav({
       }
 
       return orderedEntries
-        .map((entry) => {
-          if (entry.kind === 'api-relay') {
-            return sidebarMenuEntryIdSet.has(entry.id) ? null : entry;
-          }
+        .map<SideNavEntry | null>((entry) => {
           const remainingPlatformIds = entry.platformIds.filter(
             (platformId) => !sidebarMenuPlatformIdSet.has(platformId),
           );
@@ -785,9 +736,7 @@ export function SideNav({
       <div className="side-nav-more-title">{t('nav.morePlatforms', '更多平台')}</div>
       <div className="side-nav-more-list">
         {moreMenuEntries.map((entry) => {
-          const active = entry.kind === 'api-relay'
-            ? currentEntryId === entry.id
-            : isClassicLayout
+          const active = isClassicLayout
               ? currentEntryId === entry.id
               : !!currentPlatformId && entry.platformIds.includes(currentPlatformId);
           const showGroupParent =
@@ -804,9 +753,6 @@ export function SideNav({
                 >
                   <span className="side-nav-more-item-icon">{renderEntryIcon(entry, 16)}</span>
                   <span className="side-nav-more-item-label">{entry.label}</span>
-                  {entry.kind === 'api-relay' && campaignActive && (
-                    <span className="api-relay-campaign-badge">{t('apiKeyFun.campaign.badge')}</span>
-                  )}
                   {entry.hidden && (
                     <span className="side-nav-more-item-badge">
                       {t('platformLayout.hiddenBadge', '已隐藏')}
@@ -977,14 +923,9 @@ export function SideNav({
               key={entry.id}
               className={`nav-item ${active ? 'active' : ''}`}
               onClick={() => navigateToEntry(entry)}
-              title={entry.kind === 'api-relay' && campaignActive ? `${entry.label} · ${t('apiKeyFun.campaign.title')}` : entry.label}
+              title={entry.label}
             >
               {renderEntryIcon(entry, isClassicLayout ? classicMainIconSize : 20)}
-              {entry.kind === 'api-relay' && campaignActive && (
-                <span className={`api-relay-campaign-badge ${showClassicLabels ? 'with-label' : 'icon-badge'}`}>
-                  {t('apiKeyFun.campaign.badge')}
-                </span>
-              )}
               {showClassicLabels ? (
                 <span className="nav-item-text">{entry.label}</span>
               ) : !isClassicLayout ? (

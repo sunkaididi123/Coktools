@@ -28,11 +28,8 @@ import { useTraeAccountStore } from '../stores/useTraeAccountStore';
 import { useWorkbuddyAccountStore } from '../stores/useWorkbuddyAccountStore';
 import { useMinimaxCodeAccountStore } from '../stores/useMinimaxCodeAccountStore';
 import { useZedAccountStore } from '../stores/useZedAccountStore';
-import { useSponsorStore } from '../stores/useSponsorStore';
 import { useRemoteConfigStore } from '../stores/useRemoteConfigStore';
 import {
-  API_RELAY_LAYOUT_ENTRY_ID,
-  ApiRelayLayoutEntryId,
   parseGroupEntryId,
   PlatformLayoutEntryId,
   resolveEntryDefaultPlatformId,
@@ -85,7 +82,6 @@ import { useCodexRelayBalanceDisabled } from '../hooks/useCodexRelayBalanceDisab
 import { canShowCodexProviderBalance, isDeepSeekAccount, isMoonshotBalanceUrl } from '../utils/codexDeepSeekAccess';
 import { ModelProviderUsagePanel } from '../components/model-provider/ModelProviderUsagePanel';
 import './DashboardPage.css';
-import apiKeyFunIcon from '../assets/icons/apikey-fun.png';
 import { RobotIcon } from '../components/icons/RobotIcon';
 import { CodexIcon } from '../components/icons/CodexIcon';
 import { requestCodexResetCreditDetails } from '../utils/codexResetCreditNavigation';
@@ -286,7 +282,6 @@ interface DashboardCardCollapseState {
   minimaxcode: boolean;
 }
 
-type DashboardEntryId = PlatformLayoutEntryId | ApiRelayLayoutEntryId;
 
 export function DashboardPage({
   onNavigate,
@@ -386,13 +381,9 @@ export function DashboardPage({
     orderedEntryIds,
     hiddenEntryIds,
     platformGroups,
-    apiRelayDashboardVisible,
-    apiRelayEntryOrder,
     setHiddenEntry,
   } = usePlatformLayoutStore();
-  const apiRelayEntryEnabled = useSponsorStore((state) => Boolean(state.state.sponsorModule));
   const remoteHiddenPlatformIds = useRemoteConfigStore((state) => state.hiddenPlatformIds);
-  const apiRelayDashboardEnabled = apiRelayEntryEnabled && apiRelayDashboardVisible;
   const hiddenEntrySet = useMemo(() => new Set(hiddenEntryIds), [hiddenEntryIds]);
   const remoteHiddenPlatformSet = useMemo(
     () => new Set(remoteHiddenPlatformIds),
@@ -415,15 +406,7 @@ export function DashboardPage({
       entryId => resolveEntryPlatformIds(entryId, platformGroups).includes('codex'),
     )),
   );
-  const visibleDashboardEntryOrder = useMemo<DashboardEntryId[]>(() => {
-    const result: DashboardEntryId[] = [...visibleEntryOrder];
-    if (!apiRelayDashboardEnabled) {
-      return result;
-    }
-    const insertIndex = Math.max(0, Math.min(apiRelayEntryOrder, result.length));
-    result.splice(insertIndex, 0, API_RELAY_LAYOUT_ENTRY_ID);
-    return result;
-  }, [apiRelayDashboardEnabled, apiRelayEntryOrder, visibleEntryOrder]);
+  const visibleDashboardEntryOrder = visibleEntryOrder;
   const [privacyModeEnabled, setPrivacyModeEnabled] = React.useState<boolean>(() =>
     isPrivacyModeEnabledByDefault()
   );
@@ -2841,9 +2824,6 @@ export function DashboardPage({
     const seen = new Set<PlatformId>();
     const result: PlatformId[] = [];
     for (const entryId of visibleDashboardEntryOrder) {
-      if (entryId === API_RELAY_LAYOUT_ENTRY_ID) {
-        continue;
-      }
       const entryPlatformIds = resolveEntryPlatformIds(entryId, platformGroups).filter(
         (candidate) => !remoteHiddenPlatformSet.has(candidate),
       );
@@ -3843,25 +3823,6 @@ export function DashboardPage({
         </div>
 
         {visibleDashboardEntryOrder.map((entryId) => {
-          if (entryId === API_RELAY_LAYOUT_ENTRY_ID) {
-            return (
-              <button
-                className="stat-card stat-card-button"
-                key="api-relay"
-                onClick={() => onNavigate('api-relay')}
-                title={t('dashboard.apiRelay.openLocalConfig', '打开本地配置页')}
-              >
-                <div className="stat-icon-bg info">
-                  <img src={apiKeyFunIcon} alt="" className="dashboard-api-relay-stat-icon" />
-                </div>
-                <div className="stat-info">
-                  <span className="stat-label">{t('nav.apiRelay', '中转站')}</span>
-                  <span className="stat-value">1</span>
-                </div>
-              </button>
-            );
-          }
-
           const entryPlatformIds = resolveEntryPlatformIds(entryId, platformGroups).filter(
             (candidate) => !remoteHiddenPlatformSet.has(candidate),
           );

@@ -144,6 +144,9 @@ jobs:
       - name: Install frontend dependencies
         if: steps.reuse.outputs.reused != 'true'
         run: npm ci --no-audit --no-fund
+      - name: Test customer navigation and platform layout
+        if: runner.os == 'Windows' && steps.reuse.outputs.reused != 'true'
+        run: npm test -- src/components/PlatformLayoutModal.test.ts src/stores/usePlatformLayoutStore.test.ts src/hooks/useMainWindowNavigation.test.ts src/pages/App.qoderNavigation.test.ts src/pages/App.customerNavigation.test.ts
       - name: Build signed Windows installer
         if: runner.os == 'Windows' && steps.reuse.outputs.reused != 'true'
         shell: pwsh

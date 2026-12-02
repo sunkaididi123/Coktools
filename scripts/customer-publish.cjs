@@ -63,7 +63,7 @@ function main(root, { runGh, runGit, env = process.env } = {}) {
   const assets = names.map(n => path.join('customer-release', n));
   for (const file of assets) if (!fs.statSync(path.join(root, file)).isFile()) throw new Error(`Missing release asset: ${file}`);
   if (!existing) {
-    const notes = `Coktools ${version} 客户版：支持 Windows x64、Mac Apple Silicon 和 Intel，持续移除顶部推广及其开关。“关于”页面移除主作者、开源仓库、赞助支持和意见反馈四个卡片，保留版本号、检查更新和更新记录。自动检查并提醒，由客户点击安装更新。Mac 版使用临时代码签名，未经 Apple 公证；首次打开说明见 Coktools-Mac-install.txt。`;
+    const notes = `Coktools ${version} 客户版：支持 Windows x64、Mac Apple Silicon 和 Intel，持续移除顶部推广及其开关。移除“中转站”模块及其侧边栏、仪表盘、启动页和布局设置入口。“关于”页面移除主作者、开源仓库、赞助支持和意见反馈四个卡片，保留版本号、检查更新和更新记录。自动检查并提醒，由客户点击安装更新。Mac 版使用临时代码签名，未经 Apple 公证；首次打开说明见 Coktools-Mac-install.txt。`;
     fs.writeFileSync(path.join(root, 'customer-release-notes.txt'), notes, 'utf8');
     gh(['release', 'create', tag, '--draft', '--repo', policy.repository, '--target', sha, '--title', `Coktools ${version}`, '--notes-file', 'customer-release-notes.txt']);
   }

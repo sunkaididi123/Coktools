@@ -234,9 +234,7 @@ test('sidebar bulk selection enables every entry past the former 3 / 6 caps', ()
 
   bulkCheckbox.element.props.onChange();
   const expectedEvents = [
-    ...orderedEntryIds.slice(0, API_RELAY_ORDER).map((id) => ['sidebar', id, true]),
-    ['apiRelay', true],
-    ...orderedEntryIds.slice(API_RELAY_ORDER).map((id) => ['sidebar', id, true]),
+    ...orderedEntryIds.map((id) => ['sidebar', id, true]),
   ].filter((event) => event[1] !== GROUP_ENTRY_ID);
   assert.deepEqual(events, expectedEvents);
   assert.ok(events.length > 6, 'the former caps (original 3 / classic 6) must not truncate the sweep');
@@ -255,7 +253,7 @@ test('sidebar bulk selection enables every entry past the former 3 / 6 caps', ()
   assert.match(elementText(expandedTree), /sidebarSelectedUnlimited\(\d+\)/);
   assert.doesNotMatch(elementText(expandedTree), /\d+\/\d+/);
   assert.equal(group.element.props.checked, true);
-  assert.equal(platforms.length, orderedEntryIds.length + GROUP_PLATFORM_IDS.length);
+  assert.equal(platforms.length, orderedEntryIds.length - 1 + GROUP_PLATFORM_IDS.length);
   // No entry is capped by the selection count any more, so nothing gets disabled.
   assert.ok(platforms.every(({ element }) => !element.props.disabled));
   assert.equal(group.element.props.disabled, undefined);
@@ -278,4 +276,11 @@ test('saved selections beyond the former caps stay removable', () => {
   selectedRow.element.props.onChange({ target: { checked: false } });
   assert.equal(storeState.sidebarEntryIds.length, 6);
   h.unmount();
+});
+
+// Legacy relay preferences and remote sponsor configuration must not recreate an entry.
+test('customer layout has no relay entry or controls even with the old relay enabled', () => {
+  const { tree, storeState } = renderLayoutModal([]);
+  assert.equal(storeState.apiRelayDashboardVisible, true);
+  assert.doesNotMatch(elementText(tree), /nav\.apiRelay|apiRelayTrayDisabled/);
 });

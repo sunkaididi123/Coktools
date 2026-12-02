@@ -8,6 +8,11 @@ assert.equal(policy.repository, 'sunkaididi123/Coktools');
 assert.equal(policy.upstream, 'jlcodes99/cockpit-tools');
 const app = read('src/App.tsx');
 assert.doesNotMatch(app, /TopCenterPromoBanner|useTopRightAdStore|topRightAdVisible/);
+assert.doesNotMatch(app, /ApiKeyFunPage|apiKeyFunVault|['"]api-relay['"]/, 'Removed relay page must not return');
+assert.equal(fs.existsSync(path.join(root, 'src/pages/ApiKeyFunPage.tsx')), false);
+for (const file of ['src/components/layout/SideNav.tsx', 'src/pages/DashboardPage.tsx', 'src/components/PlatformLayoutModal.tsx', 'src/pages/settings/StartupPageSetting.tsx', 'src/types/navigation.ts']) {
+  assert.doesNotMatch(read(file), /['"]api-relay['"]|nav\.apiRelay|API_RELAY_LAYOUT_ENTRY_ID|setApiRelaySidebarVisible|setApiRelayDashboardVisible/, `Removed relay entry remains in ${file}`);
+}
 assert.equal(fs.existsSync(path.join(root, 'src/components/TopCenterPromoBanner.tsx')), false);
 assert.doesNotMatch(read('src/pages/SettingsGeneralPanel.tsx'), /topRightAdVisible|显示顶部推广/);
 assert.doesNotMatch(read('src/pages/SettingsPage.tsx'), /setTopRightAdVisible|topRightAdVisible/);
@@ -37,6 +42,7 @@ for (const file of fs.readdirSync(path.join(root, 'dist/assets'))) {
   const source = read('dist/assets/' + file);
   assert.ok(!/topRightAdVisible|显示顶部推广|全局右上角广告位|top-center-promo-banner/.test(source), `Promotion content remains in ${file}`);
   assert.ok(!/["'](?:credits-list|credit-item)["']|settings\.about\.(?:author|github|sponsor|feedback)/.test(source), `Removed About cards remain in ${file}`);
+  assert.ok(!/ApiKeyFunPage|apikey-fun-page|nav\.apiRelay|dashboard\.apiRelay|platformLayout\.apiRelayTrayDisabled|api-relay-campaign-badge/.test(source), `Removed relay module remains in ${file}`);
   checked++;
 }
 assert.ok(checked > 0, 'Production frontend must be built before verification');
@@ -45,6 +51,6 @@ return { version, checked };
 }
 if (require.main === module) {
   const result = verify(path.resolve(__dirname, '..'), { built: !process.argv.includes('--source-only') });
-  console.log(`PASS: no top promotion or toggle; customer identity, signing key and updater preserved; ${result.checked} production JS assets checked.`);
+  console.log(`PASS: no top promotion, toggle, About cards or relay module; customer identity, signing key and updater preserved; ${result.checked} production JS assets checked.`);
 }
 module.exports = { verify };

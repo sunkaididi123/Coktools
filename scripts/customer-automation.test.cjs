@@ -50,6 +50,9 @@ function fixture(t) {
   write(root, 'src/pages/SettingsGeneralPanel.tsx', 'export const Settings = () => null;\n');
   write(root, 'src/pages/SettingsPage.tsx', 'export const controller = {};\n');
   write(root, 'src/pages/SettingsPageView.tsx', 'export const About = () => null;\n');
+  for (const file of ['src/components/layout/SideNav.tsx', 'src/pages/DashboardPage.tsx', 'src/components/PlatformLayoutModal.tsx', 'src/pages/settings/StartupPageSetting.tsx', 'src/types/navigation.ts']) {
+    write(root, file, 'export const customerNavigation = {};\n');
+  }
   write(root, 'src/locales/en.json', {});
   write(root, 'src-tauri/src/modules/config.rs', 'fn default_top_right_ad_visible() -> bool { false }\n');
   write(root, 'src-tauri/src/modules/announcement.rs', 'pub async fn get_top_right_ad_state() -> Result<TopRightAdState, String> { Ok(TopRightAdState { ad: None, ads: Vec::new() }) }\npub async fn force_refresh_top_right_ad() -> Result<TopRightAdState, String> { get_top_right_ad_state().await }\n');
@@ -140,6 +143,13 @@ test('an upstream change restoring About cards stops before committing a candida
   const incoming = upstreamRelease(f.root, '1.0.1', root => write(root, 'src/pages/SettingsPageView.tsx', '<div className="credits-list">restored cards</div>\n'));
   const before = git(f.root, ['rev-parse', 'HEAD']);
   assert.throws(() => applyRelease(f.root, { ...f, incoming, tag: 'v1.0.1' }), /Removed About cards/);
+  assert.equal(git(f.root, ['rev-parse', 'HEAD']), before);
+});
+test('a returning relay navigation entry stops before committing or publishing', t => {
+  const f = fixture(t);
+  const incoming = upstreamRelease(f.root, '1.0.1', root => write(root, 'src/components/layout/SideNav.tsx', 'const entry = "nav.apiRelay";\n'));
+  const before = git(f.root, ['rev-parse', 'HEAD']);
+  assert.throws(() => applyRelease(f.root, { ...f, incoming, tag: 'v1.0.1' }), /Removed relay entry/);
   assert.equal(git(f.root, ['rev-parse', 'HEAD']), before);
 });
 test('a returning advertising setting stops before committing or publishing', t => {

@@ -91,7 +91,8 @@ function applyRelease(root, { previous, incoming, tag, policy }) {
   }
   // Keep reviewed workflows and policy; do not import upstream release jobs or the deleted banner.
   const exclusions = ['.github/workflows/**', '.github/customer-*', 'scripts/customer-*',
-    'CUSTOMER_RELEASE.md', 'src-tauri/tauri.conf.json', 'src/components/TopCenterPromoBanner.tsx'];
+    'CUSTOMER_RELEASE.md', 'src-tauri/tauri.conf.json', 'src/components/TopCenterPromoBanner.tsx',
+    'src/pages/ApiKeyFunPage.*', 'src/components/apiKeyFun/**', 'src/components/layout/SideNavCampaign.css'];
   const patch = git(root, ['diff', '--binary', '--full-index', previous, incoming, '--', '.',
     ...exclusions.map(p => `:(exclude)${p}`)], { trim: false });
   if (patch) git(root, ['apply', '--3way', '--index', '--whitespace=nowarn', '-'], { input: patch });
