@@ -1,7 +1,7 @@
 name: Coktools customer release
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "11 * * * *"
   workflow_dispatch:
     inputs:
       sync_upstream:
