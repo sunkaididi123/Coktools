@@ -11,6 +11,7 @@ assert.doesNotMatch(app, /TopCenterPromoBanner|useTopRightAdStore|topRightAdVisi
 assert.equal(fs.existsSync(path.join(root, 'src/components/TopCenterPromoBanner.tsx')), false);
 assert.doesNotMatch(read('src/pages/SettingsGeneralPanel.tsx'), /topRightAdVisible|显示顶部推广/);
 assert.doesNotMatch(read('src/pages/SettingsPage.tsx'), /setTopRightAdVisible|topRightAdVisible/);
+assert.doesNotMatch(read('src/pages/SettingsPageView.tsx'), /credits-list|credit-item|settings\.about\.(?:author|github|sponsor|feedback)/, 'Removed About cards must not return');
 const backend = read('src-tauri/src/modules/announcement.rs');
 assert.match(backend, /pub async fn get_top_right_ad_state\(\)\s*->\s*Result<TopRightAdState, String>\s*\{\s*Ok\(TopRightAdState\s*\{\s*ad:\s*None,\s*ads:\s*Vec::new\(\)\s*\}\)\s*\}/);
 assert.match(backend, /pub async fn force_refresh_top_right_ad\(\)\s*->\s*Result<TopRightAdState, String>\s*\{\s*get_top_right_ad_state\(\)\.await\s*\}/);
@@ -35,6 +36,7 @@ for (const file of fs.readdirSync(path.join(root, 'dist/assets'))) {
   if (!file.endsWith('.js')) continue;
   const source = read('dist/assets/' + file);
   assert.ok(!/topRightAdVisible|显示顶部推广|全局右上角广告位|top-center-promo-banner/.test(source), `Promotion content remains in ${file}`);
+  assert.ok(!/["'](?:credits-list|credit-item)["']|settings\.about\.(?:author|github|sponsor|feedback)/.test(source), `Removed About cards remain in ${file}`);
   checked++;
 }
 assert.ok(checked > 0, 'Production frontend must be built before verification');

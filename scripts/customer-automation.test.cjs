@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { git, compare, version, applyRelease } = require('./customer-sync.cjs');
+const { git, compare, version, customerVersion, setApplicationVersion, applyRelease } = require('./customer-sync.cjs');
 const { verify } = require('./customer-verify.cjs');
 const { main: publish } = require('./customer-publish.cjs');
 const { signedParts } = require('./customer-test-fixtures.cjs');
@@ -42,10 +42,14 @@ function fixture(t) {
   write(root, '.github/customer-policy.json', policy);
   write(root, '.github/workflows/customer-release.yml', 'trusted workflow\n');
   write(root, 'package.json', { version: '1.0.0' });
+  write(root, 'package-lock.json', { version: '0.9.0', packages: { '': { version: '0.9.0' }, dependency: { version: '7.0.0' } } });
+  write(root, 'src-tauri/Cargo.toml', '[package]\nname = "cockpit-tools"\nversion = "1.0.0"\n');
+  write(root, 'Cargo.lock', '[[package]]\nname = "cockpit-tools"\nversion = "1.0.0"\n\n[[package]]\nname = "dependency"\nversion = "7.0.0"\n');
   write(root, 'src-tauri/tauri.conf.json', config('1.0.0'));
   write(root, 'src/App.tsx', 'export const App = () => null;\n');
   write(root, 'src/pages/SettingsGeneralPanel.tsx', 'export const Settings = () => null;\n');
   write(root, 'src/pages/SettingsPage.tsx', 'export const controller = {};\n');
+  write(root, 'src/pages/SettingsPageView.tsx', 'export const About = () => null;\n');
   write(root, 'src/locales/en.json', {});
   write(root, 'src-tauri/src/modules/config.rs', 'fn default_top_right_ad_visible() -> bool { false }\n');
   write(root, 'src-tauri/src/modules/announcement.rs', 'pub async fn get_top_right_ad_state() -> Result<TopRightAdState, String> { Ok(TopRightAdState { ad: None, ads: Vec::new() }) }\npub async fn force_refresh_top_right_ad() -> Result<TopRightAdState, String> { get_top_right_ad_state().await }\n');
@@ -68,6 +72,7 @@ function upstreamRelease(root, v, mutate = () => {}) {
   upstream.plugins.updater.pubkey = 'OFFICIAL_KEY'; upstream.plugins.updater.endpoints = ['https://official.invalid'];
   upstream.bundle.newUpstreamOption = 'retained';
   write(root, 'src-tauri/tauri.conf.json', upstream);
+  setApplicationVersion(root, v);
   write(root, 'feature.txt', `official feature ${v}\n`);
   write(root, 'src/components/TopCenterPromoBanner.tsx', `changed official banner ${v}\n`);
   write(root, '.github/workflows/upstream-publish.yml', 'upstream publisher must stay excluded\n');
@@ -107,6 +112,34 @@ test('merge conflicts stop before committing a candidate', t => {
   const before = git(f.root, ['rev-parse', 'HEAD']);
   const incoming = upstreamRelease(f.root, '1.0.1');
   assert.throws(() => applyRelease(f.root, { ...f, incoming, tag: 'v1.0.1' }), /git apply failed/);
+  assert.equal(git(f.root, ['rev-parse', 'HEAD']), before);
+});
+test('customer-only releases continue accepting consecutive official releases with increasing versions', t => {
+  const f = fixture(t);
+  setApplicationVersion(f.root, '1.0.3');
+  git(f.root, ['add', '.']); git(f.root, ['commit', '-m', 'Customer-only revisions']);
+  assert.equal(customerVersion('1.0.3', 'v1.0.0', 'v1.0.0'), '1.0.3');
+  assert.throws(() => customerVersion('1.0.3', 'v1.0.1', 'v1.0.0'), /rollback/);
+  let previous = f.previous;
+  for (const [upstream, expected] of [['1.0.1', '1.0.4'], ['1.0.2', '1.0.5'], ['1.1.0', '1.1.0']]) {
+    const incoming = upstreamRelease(f.root, upstream);
+    applyRelease(f.root, { ...f, previous, incoming, tag: `v${upstream}` });
+    assert.equal(verify(f.root, { built: false }).version, expected);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(f.root, '.github/customer-upstream.json'))).tag, `v${upstream}`);
+    const lock = JSON.parse(fs.readFileSync(path.join(f.root, 'package-lock.json')));
+    assert.equal(lock.version, expected);
+    assert.equal(lock.packages[''].version, expected);
+    assert.equal(lock.packages.dependency.version, '7.0.0');
+    assert.ok(fs.readFileSync(path.join(f.root, 'Cargo.lock'), 'utf8').includes(`name = "cockpit-tools"\nversion = "${expected}"`));
+    assert.ok(fs.readFileSync(path.join(f.root, 'Cargo.lock'), 'utf8').includes('name = "dependency"\nversion = "7.0.0"'));
+    previous = incoming;
+  }
+});
+test('an upstream change restoring About cards stops before committing a candidate', t => {
+  const f = fixture(t);
+  const incoming = upstreamRelease(f.root, '1.0.1', root => write(root, 'src/pages/SettingsPageView.tsx', '<div className="credits-list">restored cards</div>\n'));
+  const before = git(f.root, ['rev-parse', 'HEAD']);
+  assert.throws(() => applyRelease(f.root, { ...f, incoming, tag: 'v1.0.1' }), /Removed About cards/);
   assert.equal(git(f.root, ['rev-parse', 'HEAD']), before);
 });
 test('a returning advertising setting stops before committing or publishing', t => {

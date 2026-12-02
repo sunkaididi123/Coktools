@@ -21,6 +21,43 @@ function compare(a, b) {
   for (let i = 0; i < 3; i++) if (aa[i] !== bb[i]) return Math.sign(aa[i] - bb[i]);
   return 0;
 }
+function customerVersion(current, consumedTag, latestTag) {
+  if (compare(latestTag, consumedTag) < 0) throw new Error('Refusing an upstream version rollback');
+  if (compare(latestTag, consumedTag) === 0) return version(current);
+  if (compare(latestTag, current) > 0) return version(latestTag);
+  const parts = version(current).split('.').map(Number);
+  parts[2]++;
+  return parts.join('.');
+}
+const versionFiles = ['package.json', 'package-lock.json', 'src-tauri/Cargo.toml', 'Cargo.lock'];
+// Change only application version fields; dependency versions and formatting stay intact.
+function rewriteVersion(file, source, reference) {
+  const patterns = file.endsWith('.json')
+    ? [/^(\s*"version"\s*:\s*")[^"]+(".*)$/m, ...(file === 'package-lock.json' ? [/(""\s*:\s*\{[^}]*?"version"\s*:\s*")[^"]+(")/] : [])]
+    : [file === 'Cargo.lock' ? /(\[\[package\]\]\s+name = "cockpit-tools"\s+version = ")[^"]+(")/ : /(\[package\][\s\S]*?\nversion\s*=\s*")[^"]+(")/];
+  for (const pattern of patterns) {
+    const match = source.match(pattern);
+    if (!match) throw new Error(`Missing application version in ${file}`);
+    let wanted = reference;
+    if (!/^\d+\.\d+\.\d+$/.test(reference)) {
+      const base = reference.match(pattern);
+      if (!base) throw new Error(`Missing upstream application version in ${file}`);
+      wanted = base[0].slice(base[1].length, base[0].length - base[2].length);
+    }
+    source = source.replace(pattern, (_, prefix, suffix) => prefix + wanted + suffix);
+  }
+  return source;
+}
+function setApplicationVersion(root, releaseVersion) {
+  for (const file of versionFiles) {
+    const full = path.join(root, file);
+    if (fs.existsSync(full)) fs.writeFileSync(full, rewriteVersion(file, fs.readFileSync(full, 'utf8'), version(releaseVersion)));
+  }
+  const full = path.join(root, 'src-tauri/tauri.conf.json');
+  const cfg = JSON.parse(fs.readFileSync(full, 'utf8'));
+  cfg.version = version(releaseVersion);
+  fs.writeFileSync(full, JSON.stringify(cfg, null, 2) + '\n');
+}
 function retainedConfig(upstream, policy, expectedVersion) {
   if (upstream.version !== expectedVersion || !Array.isArray(upstream.app?.windows) ||
       !upstream.app.windows.some(w => w.label === 'main') || !upstream.bundle || !upstream.plugins?.updater) {
@@ -35,12 +72,23 @@ function retainedConfig(upstream, policy, expectedVersion) {
 }
 function applyRelease(root, { previous, incoming, tag, policy }) {
   const wantedVersion = version(tag);
+  const currentVersion = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+  const previousVersion = JSON.parse(git(root, ['show', `${previous}:package.json`])).version;
+  const releaseVersion = customerVersion(currentVersion, previousVersion, wantedVersion);
   if (git(root, ['status', '--porcelain'])) throw new Error('Synchronization requires a clean worktree');
   git(root, ['merge-base', '--is-ancestor', previous, incoming]);
   if (JSON.parse(git(root, ['show', `${incoming}:package.json`])).version !== wantedVersion) {
     throw new Error('Upstream release tag does not match package.json');
   }
   const config = retainedConfig(JSON.parse(git(root, ['show', `${incoming}:src-tauri/tauri.conf.json`])), policy, wantedVersion);
+  // A customer-only release may already be ahead of the official version. Normalize
+  // those fields to the consumed upstream baseline before the ordinary three-way merge.
+  for (const file of versionFiles) {
+    const full = path.join(root, file);
+    if (!fs.existsSync(full)) continue;
+    fs.writeFileSync(full, rewriteVersion(file, fs.readFileSync(full, 'utf8'), git(root, ['show', `${previous}:${file}`], { trim: false })));
+    git(root, ['add', '--', file]);
+  }
   // Keep reviewed workflows and policy; do not import upstream release jobs or the deleted banner.
   const exclusions = ['.github/workflows/**', '.github/customer-*', 'scripts/customer-*',
     'CUSTOMER_RELEASE.md', 'src-tauri/tauri.conf.json', 'src/components/TopCenterPromoBanner.tsx'];
@@ -48,6 +96,7 @@ function applyRelease(root, { previous, incoming, tag, policy }) {
     ...exclusions.map(p => `:(exclude)${p}`)], { trim: false });
   if (patch) git(root, ['apply', '--3way', '--index', '--whitespace=nowarn', '-'], { input: patch });
   fs.writeFileSync(path.join(root, 'src-tauri/tauri.conf.json'), JSON.stringify(config, null, 2) + '\n');
+  setApplicationVersion(root, releaseVersion);
   fs.writeFileSync(path.join(root, '.github/customer-upstream.json'), JSON.stringify({ tag, commit: incoming }, null, 2) + '\n');
   // Failure dirties only the disposable runner worktree. Nothing is pushed or published.
   verify(root, { built: false });
@@ -80,27 +129,27 @@ async function main(root) {
   const latest = await api(`https://api.github.com/repos/${policy.upstream}/releases/latest`);
   if (latest.draft || latest.prerelease) throw new Error('Upstream latest is not a stable release');
   const wanted = version(latest.tag_name);
-  if (compare(wanted, state.tag) < 0 || compare(wanted, current) < 0) throw new Error('Refusing an upstream version rollback');
+  const releaseVersion = customerVersion(current, state.tag, wanted);
   git(root, ['fetch', '--no-tags', `https://github.com/${policy.upstream}.git`, `refs/tags/${latest.tag_name}`]);
   const incoming = git(root, ['rev-parse', 'FETCH_HEAD^{commit}']);
   if (compare(wanted, state.tag) === 0 && incoming !== state.commit) throw new Error('Previously consumed upstream tag was rewritten');
-  const published = await api(`https://api.github.com/repos/${policy.repository}/releases/tags/v${wanted}`, { optional: true });
-  const required = [...platforms.flatMap(p => spec(p, wanted).files), 'latest.json', 'SHA256SUMS.txt'];
+  const published = await api(`https://api.github.com/repos/${policy.repository}/releases/tags/v${releaseVersion}`, { optional: true });
+  const required = [...platforms.flatMap(p => spec(p, releaseVersion).files), 'latest.json', 'SHA256SUMS.txt'];
   if (published && !published.draft && !published.prerelease && required.every(name => published.assets.some(a => a.name === name && a.state === 'uploaded'))) {
     if (incoming !== state.commit) throw new Error('Release exists but tracked upstream differs; manual review required');
-    const manifestResponse = await fetch(`https://github.com/${policy.repository}/releases/download/v${wanted}/latest.json`, { signal: AbortSignal.timeout(60000) });
+    const manifestResponse = await fetch(`https://github.com/${policy.repository}/releases/download/v${releaseVersion}/latest.json`, { signal: AbortSignal.timeout(60000) });
     if (!manifestResponse.ok) throw new Error('Published update manifest could not be read');
     const manifest = await manifestResponse.json();
-    if (manifest.version === wanted && platforms.every(p => manifest.platforms?.[p]?.signature &&
-      manifest.platforms[p].url === `https://github.com/${policy.repository}/releases/download/v${wanted}/${spec(p, wanted).payload}`)) {
-      return output({ ready: false, changed: false, expected_head: base, source_sha: base, version: wanted });
+    if (manifest.version === releaseVersion && platforms.every(p => manifest.platforms?.[p]?.signature &&
+      manifest.platforms[p].url === `https://github.com/${policy.repository}/releases/download/v${releaseVersion}/${spec(p, releaseVersion).payload}`)) {
+      return output({ ready: false, changed: false, expected_head: base, source_sha: base, version: releaseVersion });
     }
   }
   if (published && !published.draft && incoming !== state.commit) throw new Error('Published version has a different upstream baseline');
-  if (incoming === state.commit) return output({ ready: true, changed: false, expected_head: base, source_sha: base, version: wanted });
+  if (incoming === state.commit) return output({ ready: true, changed: false, expected_head: base, source_sha: base, version: releaseVersion });
   git(root, ['fetch', '--no-tags', `https://github.com/${policy.upstream}.git`, state.commit]);
   const sha = applyRelease(root, { previous: state.commit, incoming, tag: latest.tag_name, policy });
-  output({ ready: true, changed: true, expected_head: base, version: wanted, source_sha: sha });
+  output({ ready: true, changed: true, expected_head: base, version: releaseVersion, source_sha: sha });
 }
 if (require.main === module) main(path.resolve(__dirname, '..')).catch(e => { console.error(e.message); process.exitCode = 1; });
-module.exports = { git, version, compare, retainedConfig, applyRelease };
+module.exports = { git, version, compare, customerVersion, rewriteVersion, setApplicationVersion, retainedConfig, applyRelease };
