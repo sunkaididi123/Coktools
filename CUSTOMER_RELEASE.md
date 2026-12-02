@@ -18,6 +18,8 @@ Mac 安装时打开 DMG，把 Coktools 拖到“应用程序”。当前 Mac 客
 
 ## 自动跟进官方更新（已启用）
 
+本仓库已于 2026-12-02 解除 GitHub Fork 关系，作为独立仓库维护。同步脚本通过 `.github/customer-policy.json` 中的官方仓库地址直接获取正式版，不依赖 GitHub 的 Fork 网络或网页上的 Sync fork 按钮。仓库名、客户更新地址和更新签名公钥保持不变，已安装的客户版无需重装。
+
 GitHub Actions 工作流 `Coktools customer release` 每小时第 11 分钟检查一次官方最新正式版。GitHub 排队可能造成延迟；发现更新后还需要完成编译，通常不会在官方发布的瞬间就到达客户。
 
 自动流程：检查 `jlcodes99/cockpit-tools` 的最新正式 Release → 按该标签的固定提交合并源码增量 → 保留客户版无顶部广告、无广告开关、独立更新地址和原签名公钥 → 从同一个候选提交分别构建 Windows x64、Mac ARM64 和 Mac Intel → 检查界面、Mac 原生架构与代码签名、更新签名及校验和 → 三个平台全部成功后上传完整草稿 Release → 正式发布到本仓库。
@@ -39,8 +41,8 @@ GitHub 对公开仓库有“60 天无仓库活动自动禁用定时工作流”�
 1. 同步修改 `package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 的应用版本，并更新 `Cargo.lock` 中对应应用包的版本。
 2. 保留 `com.sunkaididi123.coktools` 标识、更新地址和现有更新公钥。更换签名私钥会导致已安装客户端拒绝更新。
 3. 运行 `npm ci`、`npm run build`、`node scripts/customer-verify.cjs`，以及相关功能测试。
-4. 使用同一签名私钥构建：`npm run tauri -- build --bundles nsis -- --locked`。构建前通过环境变量提供 `TAURI_SIGNING_PRIVATE_KEY`（内容或文件路径）和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。
-5. 运行 `node scripts/customer-release.cjs target/release/bundle/nsis customer-release`。将生成的安装包、`.sig`、`latest.json`、`SHA256SUMS.txt` 一起上传到对应 `v版本号` 的 GitHub Release，并设为 latest。
+4. 将维护后的源码提交到 `customer` 分支，在 Actions 中手动运行 `Coktools customer release`。检查并同步官方版本时保留 `sync_upstream`；仅构建当前分支时取消它。需要正式发布时勾选 `publish`。
+5. 工作流使用现有签名 Secrets 构建 Windows、Mac M 系列和 Mac Intel 安装包，三个平台全部通过后才发布完整更新清单。不要用早期仅支持 Windows 的 `customer-release.cjs` 覆盖三平台的 `latest.json`。
 6. 检查公开更新地址可访问、安装包可下载。旧版本客户端检查更新后应看到新版本。使用同版本号发布不会触发升级。
 
 ## GitHub Actions 配置
