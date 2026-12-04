@@ -38,8 +38,9 @@ import { CodexPelicanHost } from './components/codex/pelican/CodexPelicanHost';
 import { AnnouncementHost } from './components/AnnouncementCenter';
 import type { QuickSettingsType } from './components/QuickSettingsPopover';
 import { useMainWindowNavigation } from './hooks/useMainWindowNavigation';
-import type { Page } from './types/navigation';
+import { isPageAvailable, type Page } from './types/navigation';
 import { useAutoRefresh } from './hooks/useAutoRefresh';
+import { listenForCodebuddyRateLimitQueries } from './utils/workbuddyLogLimits';
 import { useCodexQuotaSync } from './hooks/useCodexQuotaSync';
 import { useEasterEggTrigger } from './hooks/useEasterEggTrigger';
 import { useGlobalModal } from './hooks/useGlobalModal';
@@ -60,6 +61,7 @@ import { useQoderCnAccountStore } from './stores/useQoderCnAccountStore';
 import { useTraeAccountStore } from './stores/useTraeAccountStore';
 import { useWorkbuddyAccountStore } from './stores/useWorkbuddyAccountStore';
 import { useMinimaxCodeAccountStore } from './stores/useMinimaxCodeAccountStore';
+import { useGeminiAccountStore } from './stores/useGeminiAccountStore';
 import { useZedAccountStore } from './stores/useZedAccountStore';
 import { useSideNavLayoutStore } from './stores/useSideNavLayoutStore';
 import { usePlatformLayoutStore } from './stores/usePlatformLayoutStore';
@@ -80,6 +82,7 @@ import {
 import { savePendingUpdateNotes } from './services/localUpdateNotes';
 import { FloatingCardWindow } from './pages/FloatingCardWindow';
 import { CodexWakeupConfirmation } from './components/CodexWakeupConfirmation';
+import { WakeupFailureAlert } from './components/WakeupFailureAlert';
 import { initWakeupNotificationListener } from './utils/wakeupNotificationListener';
 import {
   createUpdaterCanceledError,
@@ -124,7 +127,7 @@ import {
   UI_SCALE_DEFAULT,
 } from './utils/uiScale';
 import {
-  ACCOUNTS_CHANGED_EVENT,
+  ACCOUNTS_CHANGED_EVENT, CURRENT_ACCOUNT_CHANGED_EVENT,
   type AccountSyncEventPayload,
   emitAccountsChanged,
   emitActivePlatformFocus,
@@ -138,6 +141,7 @@ const DashboardPage = lazy(() =>
 const AccountsPage = lazy(() =>
   import('./pages/AccountsPage').then((module) => ({ default: module.AccountsPage })),
 );
+const GeminiDesktopPage = lazy(() => import('./pages/GeminiDesktopPage'));
 const AntigravityTokenUsagePage = lazy(() =>
   import('./pages/AntigravityTokenUsagePage').then((module) => ({
     default: module.AntigravityTokenUsagePage,
@@ -211,6 +215,7 @@ const WakeupVerificationPage = lazy(() =>
 const SettingsPage = lazy(() =>
   import('./pages/SettingsPage').then((module) => ({ default: module.SettingsPage })),
 );
+const ProxyManagementPage = lazy(() => import('./pages/ProxyManagementPage'));
 const TwoFactorAuthPage = lazy(() =>
   import('./pages/TwoFactorAuthPage').then((module) => ({ default: module.TwoFactorAuthPage })),
 );
@@ -245,6 +250,7 @@ const ACTIVE_PAGE_STORAGE_KEY = 'agtools.active_page';
 const RENDERABLE_PAGE_VALUES: readonly Page[] = [
   'dashboard',
   'overview',
+  'gemini-desktop',
   'antigravity-usage',
   'codex',
   'claude',
@@ -272,11 +278,12 @@ const RENDERABLE_PAGE_VALUES: readonly Page[] = [
   'instances',
   'wakeup',
   'verification',
+  'proxy-management',
   '2fa',
   'manual',
   'settings',
 ];
-const RENDERABLE_PAGE_SET = new Set<string>(RENDERABLE_PAGE_VALUES);
+const RENDERABLE_PAGE_SET = new Set<string>(RENDERABLE_PAGE_VALUES.filter(isPageAvailable));
 
 function normalizeStoredActivePage(value: string | null): Page | null {
   const normalized = value?.trim();
@@ -683,7 +690,28 @@ function MainApp() {
   const { t } = useTranslation();
   const isLinux = /^linux\b/i.test(navigator.platform);
   const sideNavLayoutMode = useSideNavLayoutStore((state) => state.mode);
-  const sideNavClassicCollapsed = useSideNavLayoutStore((state) => state.classicCollapsed);
+  const savedSidebarCollapsed = useSideNavLayoutStore((state) => state.classicCollapsed);
+  const toggleSavedSidebar = useSideNavLayoutStore((state) => state.toggleClassicCollapsed);
+  const [narrowWindow, setNarrowWindow] = useState(() => window.matchMedia('(max-width: 1040px)').matches);
+  const [narrowSidebarOverride, setNarrowSidebarOverride] = useState<boolean | null>(null);
+  const sideNavClassicCollapsed = narrowWindow ? narrowSidebarOverride ?? true : savedSidebarCollapsed;
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 1040px)');
+    const update = () => {
+      setNarrowWindow(query.matches);
+      setNarrowSidebarOverride(null);
+    };
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+
+  const toggleSidebarCollapsed = () => {
+    if (narrowWindow) {
+      setNarrowSidebarOverride(!sideNavClassicCollapsed);
+    } else {
+      toggleSavedSidebar();
+    }
+  };
   const sideNavClassicFirstSyncDone = useSideNavLayoutStore((state) => state.classicFirstSyncDone);
   const markSideNavClassicFirstSyncDone = useSideNavLayoutStore((state) => state.markClassicFirstSyncDone);
   const syncSidebarEntriesFromDashboard = usePlatformLayoutStore((state) => state.syncSidebarEntriesFromDashboard);
@@ -955,6 +983,7 @@ function MainApp() {
   // 启用自动刷新 hook
   useAutoRefresh();
   useCodexQuotaSync();
+  useEffect(listenForCodebuddyRateLimitQueries, []);
 
   // 初始化唤醒通知监听器
   useEffect(() => {
@@ -3223,8 +3252,17 @@ function MainApp() {
     void useCursorAccountStore.getState().fetchAccounts();
   }), []);
   useEffect(() => subscribeTauriEvent<AccountSyncEventPayload>(ACCOUNTS_CHANGED_EVENT, ({ payload }) => {
+    if (payload?.platformId === 'gemini_desktop' && isPageAvailable('gemini-desktop') && payload.sourceWindowLabel !== getCurrentWindow().label) {
+      void useGeminiAccountStore.getState().fetchAccounts(true);
+    }
     if (payload?.platformId === 'antigravity' && payload.reason === 'wakeup-quota-refresh') {
       void useAccountStore.getState().fetchAccounts({ background: true });
+    }
+  }), []);
+
+  useEffect(() => subscribeTauriEvent<AccountSyncEventPayload>(CURRENT_ACCOUNT_CHANGED_EVENT, ({ payload }) => {
+    if (payload?.platformId === 'gemini_desktop' && isPageAvailable('gemini-desktop') && payload.sourceWindowLabel !== getCurrentWindow().label) {
+      void useGeminiAccountStore.getState().fetchCurrentAccountId();
     }
   }), []);
 
@@ -3370,6 +3408,7 @@ function MainApp() {
       <CodexSwitchProgressModal />
       <CodexCliDaemonNotice />
       <CodexWakeupConfirmation />
+      <WakeupFailureAlert />
       <CodexInstanceLaunchProgressModal />
       <CodexPelicanHost />
       <WindowsOperationDialog />
@@ -3584,6 +3623,8 @@ function MainApp() {
 
       {/* 左侧悬浮导航 */}
       <SideNav
+        classicCollapsed={sideNavClassicCollapsed}
+        onToggleClassicCollapsed={toggleSidebarCollapsed}
         page={page}
         setPage={setPage}
         onOpenPlatformLayout={openPlatformLayoutModal}
@@ -3637,6 +3678,9 @@ function MainApp() {
           </VisibleBootPage>
           <VisibleBootPage when={page === 'overview'}>
             <AccountsPage onNavigate={setPage} />
+          </VisibleBootPage>
+          <VisibleBootPage when={page === 'gemini-desktop'}>
+            <GeminiDesktopPage />
           </VisibleBootPage>
           <VisibleBootPage when={page === 'antigravity-usage'}>
             <AntigravityTokenUsagePage onNavigate={setPage} />
@@ -3737,6 +3781,9 @@ function MainApp() {
           </VisibleBootPage>
           <VisibleBootPage when={page === 'verification'}>
             <WakeupVerificationPage onNavigate={setPage} />
+          </VisibleBootPage>
+          <VisibleBootPage when={page === 'proxy-management'}>
+            <ProxyManagementPage />
           </VisibleBootPage>
           <VisibleBootPage when={page === '2fa'}>
             <TwoFactorAuthPage />

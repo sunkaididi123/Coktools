@@ -57,6 +57,8 @@ function fixture(t) {
   write(root, 'src-tauri/src/modules/config.rs', 'fn default_top_right_ad_visible() -> bool { false }\n');
   write(root, 'src-tauri/src/modules/announcement.rs', 'pub async fn get_top_right_ad_state() -> Result<TopRightAdState, String> { Ok(TopRightAdState { ad: None, ads: Vec::new() }) }\npub async fn force_refresh_top_right_ad() -> Result<TopRightAdState, String> { get_top_right_ad_state().await }\n');
   write(root, 'src/utils/updaterReleaseNotes.ts', `const url = 'https://github.com/${policy.repository}/releases/tag/v';\n`);
+  write(root, 'src/components/PlatformLayoutModal.test.ts', 'customer layout regression\n');
+  write(root, 'tests/helpers/reactHookHarness.ts', 'customer test harness\n');
   write(root, 'feature.txt', 'original feature\n');
   write(root, 'src/components/TopCenterPromoBanner.tsx', 'official banner v1\n');
   git(root, ['add', '.']); git(root, ['commit', '-m', 'Upstream base']);
@@ -108,6 +110,18 @@ test('two consecutive upstream releases merge features while preserving identity
     previous = incoming;
   }
 });
+test('upstream test cleanup preserves the customer regression suite and harness', t => {
+  const f = fixture(t);
+  const incoming = upstreamRelease(f.root, '1.0.1', root => {
+    fs.unlinkSync(path.join(root, 'src/components/PlatformLayoutModal.test.ts'));
+    fs.unlinkSync(path.join(root, 'tests/helpers/reactHookHarness.ts'));
+  });
+  applyRelease(f.root, { ...f, incoming, tag: 'v1.0.1' });
+  assert.equal(fs.readFileSync(path.join(f.root, 'src/components/PlatformLayoutModal.test.ts'), 'utf8'), 'customer layout regression\n');
+  assert.equal(fs.readFileSync(path.join(f.root, 'tests/helpers/reactHookHarness.ts'), 'utf8'), 'customer test harness\n');
+  assert.equal(verify(f.root, { built: false }).version, '1.0.1');
+});
+
 test('merge conflicts stop before committing a candidate', t => {
   const f = fixture(t);
   write(f.root, 'feature.txt', 'customer edit\n');

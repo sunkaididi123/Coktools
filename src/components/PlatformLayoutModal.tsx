@@ -8,7 +8,7 @@ import {
   useState,
 } from 'react';
 import { arrayMove } from '@dnd-kit/sortable';
-import { SortableLayoutItem, SortableLayoutList } from './SortableLayoutList';
+import { SortableLayoutDropTarget, SortableLayoutItem, SortableLayoutList } from './SortableLayoutList';
 import { SingleSelectDropdown } from './SingleSelectDropdown';
 import { useTranslation } from 'react-i18next';
 import {
@@ -24,7 +24,15 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { isMenuVisiblePlatform, MENU_VISIBLE_PLATFORM_IDS, PlatformId } from '../types/platform';
+import { isMenuVisiblePlatform, isTrayPlatform, MENU_VISIBLE_PLATFORM_IDS, PlatformId } from '../types/platform';
+import { useRemoteConfigStore } from '../stores/useRemoteConfigStore';
+import { useSideNavLayoutStore } from '../stores/useSideNavLayoutStore';
+import {
+  CLASSIC_SIDEBAR_PLATFORM_LIMIT,
+  moveClassicPlatformEntry,
+  resolveClassicPlatformSections,
+  type ClassicPlatformSections,
+} from '../utils/sideNavPlatformEntries';
 import {
   getGroupChildConfig,
   parseGroupEntryId,
@@ -60,10 +68,12 @@ interface PlatformLayoutModalProps {
 }
 
 type LayoutEntryId = PlatformLayoutEntryId;
+const SIDEBAR_DROP_TARGET = 'classic-platform-layout:sidebar';
+const SIDEBAR_END_DROP_TARGET = 'classic-platform-layout:sidebar-end';
 
 interface LayoutEntryItem {
   id: LayoutEntryId;
-  type: 'platform' | 'group';
+  type: 'platform' | 'group' | 'shortcut';
   label: string;
   hidden: boolean;
   group: PlatformLayoutGroup | null;
@@ -358,6 +368,10 @@ export function PlatformLayoutModal({
   onClose,
 }: PlatformLayoutModalProps) {
   const { t } = useTranslation();
+  const isClassicSidebar = useSideNavLayoutStore((state) => state.mode === 'classic');
+  const savedClassicSections = useSideNavLayoutStore((state) => state.classicPlatformSections);
+  const setClassicPlatformSections = useSideNavLayoutStore((state) => state.setClassicPlatformSections);
+  const remoteHiddenPlatforms = useRemoteConfigStore((state) => state.hiddenPlatformIds);
   const [sorting, setSorting] = useState(false);
   useEscClose(open && !sorting, onClose);
   const {
@@ -381,6 +395,9 @@ export function PlatformLayoutModal({
   const [customIcons, setCustomIcons] = useState<PlatformLayoutCustomIcon[]>(() => loadCustomIcons());
   const [customIconStorageFailed, setCustomIconStorageFailed] = useState(false);
   const [persistenceError, setPersistenceError] = useState(getPlatformLayoutPersistenceError);
+  const [classicSaveError, setClassicSaveError] = useState('');
+  const classicSaveSequence = useRef(0);
+  const classicSaveErrorRef = useRef<HTMLDivElement>(null);
   const [retryingPersistence, setRetryingPersistence] = useState(false);
   const persistenceErrorRef = useRef<HTMLDivElement>(null);
 
@@ -396,6 +413,12 @@ export function PlatformLayoutModal({
       scrollElementIntoView(persistenceErrorRef.current, { block: 'nearest' });
     }
   }, [open, persistenceError]);
+
+  useEffect(() => {
+    if (open && classicSaveError) {
+      scrollElementIntoView(classicSaveErrorRef.current, { block: 'nearest' });
+    }
+  }, [open, classicSaveError]);
 
   const retryPersistence = async () => {
     setPersistenceError(null);
@@ -502,6 +525,48 @@ export function PlatformLayoutModal({
   ]);
 
   const layoutEntryOrderIds = orderedEntryIds;
+
+  const classicEntries = useMemo(() => {
+    if (!isClassicSidebar) return [];
+    const remoteHidden = new Set(remoteHiddenPlatforms);
+    return entries.flatMap((entry): LayoutEntryItem[] => {
+      const visiblePlatforms = entry.platformIds.filter((id) => !remoteHidden.has(id));
+      if (visiblePlatforms.length === 0) return [];
+      if (!entry.group) return [entry];
+      const group = entry.group;
+      const shortcuts = visiblePlatforms.map((platformId): LayoutEntryItem => ({
+        id: makePlatformEntryId(platformId),
+        type: 'shortcut',
+        label: resolveGroupChildName(group, platformId, getPlatformLabel(platformId, t)),
+        hidden: entry.hidden,
+        group,
+        defaultPlatformId: platformId,
+        platformIds: [platformId],
+      }));
+      return [entry, ...shortcuts];
+    });
+  }, [entries, isClassicSidebar, remoteHiddenPlatforms, t]);
+  const classicEntriesById = useMemo(
+    () => new Map<string, LayoutEntryItem>(classicEntries.map((entry) => [entry.id, entry])),
+    [classicEntries],
+  );
+  const classicSections = useMemo(
+    () => resolveClassicPlatformSections([...classicEntriesById.keys()], sidebarSet, savedClassicSections),
+    [classicEntriesById, sidebarSet, savedClassicSections],
+  );
+  const classicSidebarSet = new Set(classicSections.sidebar);
+  const classicSidebarFull = classicSections.sidebar.length >= CLASSIC_SIDEBAR_PLATFORM_LIMIT;
+  const classicSidebarTitle = t('platformLayout.sidebarSelected', {
+    count: classicSections.sidebar.length,
+    max: CLASSIC_SIDEBAR_PLATFORM_LIMIT,
+  });
+  const sidebarEndLabel = t('platformLayout.classicSidebarDrop');
+  const rows = isClassicSidebar ? [
+    SIDEBAR_DROP_TARGET,
+    ...classicSections.sidebar.map((id) => classicEntriesById.get(id)!),
+    ...(!classicSidebarFull ? [SIDEBAR_END_DROP_TARGET] : []),
+    ...classicSections.more.map((id) => classicEntriesById.get(id)!),
+  ] : entries;
 
   const allGroupIds = useMemo(
     () => entries.filter((entry) => entry.type === 'group' && !!entry.group).map((entry) => entry.id),
@@ -698,6 +763,35 @@ export function PlatformLayoutModal({
     setLayoutEntryOrder(nextIds, 0);
   };
 
+  const saveClassicSections = (next: ClassicPlatformSections | null) => {
+    const sequence = ++classicSaveSequence.current;
+    setClassicSaveError('');
+    void setClassicPlatformSections(next).catch((error) => {
+      if (classicSaveSequence.current === sequence) {
+        setClassicSaveError(t('settings.network.saveFailed', { error: String(error) }));
+      }
+    });
+  };
+
+  const reorderEntries = (activeId: string, overId: string) => {
+    if (isClassicSidebar) {
+      if (!classicEntriesById.has(activeId)) return;
+      const inSidebar = overId === SIDEBAR_DROP_TARGET || overId === SIDEBAR_END_DROP_TARGET
+        || classicSidebarSet.has(overId);
+      const section = inSidebar ? 'sidebar' : 'more';
+      const index = overId === SIDEBAR_END_DROP_TARGET ? classicSections.sidebar.length
+        : overId === SIDEBAR_DROP_TARGET ? 0 : classicSections[section].indexOf(overId);
+      if (index >= 0) {
+        const insertionIndex = !inSidebar && classicSidebarSet.has(activeId) ? index + 1 : index;
+        saveClassicSections(moveClassicPlatformEntry(classicSections, activeId, section, insertionIndex));
+      }
+      return;
+    }
+    const from = layoutEntryOrderIds.findIndex((id) => id === activeId);
+    const to = layoutEntryOrderIds.findIndex((id) => id === overId);
+    if (from >= 0 && to >= 0) commitLayoutEntryOrder(arrayMove(layoutEntryOrderIds, from, to));
+  };
+
   const toggleGroupExpanded = (groupId: string) => {
     setExpandedGroupIds((prev) =>
       prev.includes(groupId) ? prev.filter((id) => id !== groupId) : [...prev, groupId],
@@ -717,7 +811,7 @@ export function PlatformLayoutModal({
     ...(entry.group ? entry.platformIds.map(makePlatformEntryId) : []),
   ]);
   const isSidebarEntrySelected = (id: LayoutEntryItem['id']) =>
-    sidebarSet.has(id);
+    (isClassicSidebar ? classicSidebarSet : sidebarSet).has(id);
 
   const isDashboardEntryVisible = (entry: LayoutEntryItem) =>
     !entry.hidden;
@@ -726,14 +820,24 @@ export function PlatformLayoutModal({
   const sidebarBulkEnabled = entries.length > 0
     && entries.every(({ id }) => isSidebarEntrySelected(id));
 
-  const setSidebarSelection = (entry: LayoutEntryItem, enabled: boolean) => {
-    setSidebarEntry(entry.id, enabled);
+  const setSidebarSelection = (id: LayoutEntryId, enabled: boolean) => {
+    if (isClassicSidebar) {
+      if (!classicEntriesById.has(id) || (enabled && classicSidebarFull)) return;
+      const section = enabled ? 'sidebar' : 'more';
+      saveClassicSections(moveClassicPlatformEntry(classicSections, id, section, enabled ? classicSections.sidebar.length : 0));
+    } else {
+      setSidebarEntry(id, enabled);
+    }
   };
+  const isSidebarToggleDisabled = (id: LayoutEntryId) =>
+    isClassicSidebar
+    && (!classicEntriesById.has(id) || (classicSidebarFull && !classicSidebarSet.has(id)));
+  const classicSidebarHint = t('platformLayout.tipWithSidebarShortcuts');
 
   const handleBulkSidebar = (enabled: boolean) => {
     if (enabled) {
       entries.filter(({ id }) => !isSidebarEntrySelected(id))
-        .forEach((entry) => setSidebarSelection(entry, true));
+        .forEach((entry) => setSidebarSelection(entry.id, true));
       return;
     }
 
@@ -749,12 +853,12 @@ export function PlatformLayoutModal({
   };
 
   const handleBulkTray = (enabled: boolean) => {
-    MENU_VISIBLE_PLATFORM_IDS.forEach((platformId) => setTrayPlatform(platformId, enabled));
+    MENU_VISIBLE_PLATFORM_IDS.filter(isTrayPlatform).forEach((platformId) => setTrayPlatform(platformId, enabled));
   };
 
   const dashboardBulkEnabled = entries.length > 0
     && entries.every(isDashboardEntryVisible);
-  const trayBulkEnabled = MENU_VISIBLE_PLATFORM_IDS.every((platformId) => traySet.has(platformId));
+  const trayBulkEnabled = MENU_VISIBLE_PLATFORM_IDS.filter(isTrayPlatform).every((platformId) => traySet.has(platformId));
 
   // store 里存的是裸平台 ID，这里的 entry.id 带 `platform:` 前缀，需要对齐形态
   const disabledSet = useMemo(
@@ -915,6 +1019,7 @@ export function PlatformLayoutModal({
     if (!confirmAction) return;
     if (confirmAction.kind === 'reset') {
       resetPlatformLayout();
+      if (savedClassicSections) saveClassicSections(null);
     } else if (confirmAction.kind === 'deleteGroup') {
       removePlatformGroup(confirmAction.groupId);
       closeGroupEditor();
@@ -1072,9 +1177,9 @@ export function PlatformLayoutModal({
             </div>
           )}
           <div className="platform-layout-summary">
-            <span>
+            {!isClassicSidebar && <span>
               {t('platformLayout.sidebarSelectedUnlimited', { count: sidebarSelectedCount })}
-            </span>
+            </span>}
             <div className="platform-layout-summary-actions">
               <button className="btn btn-secondary" onClick={openCreateGroupEditor}>
                 <Plus size={14} />
@@ -1087,11 +1192,14 @@ export function PlatformLayoutModal({
           </div>
 
           <div className="platform-layout-tip">
-            {t(
-              'platformLayout.tipWithGroupsUnlimited',
-              '拖拽可排序；可选择任意数量入口显示在侧边栏。分组子级不参与侧边栏/仪表盘开关，仅用于菜单栏与默认平台切换。',
-            )}
+            {isClassicSidebar
+              ? classicSidebarHint
+              : t('platformLayout.tipWithGroupsUnlimited')}
           </div>
+
+          {classicSaveError && (
+            <div ref={classicSaveErrorRef} className="platform-layout-group-error" role="alert">{classicSaveError}</div>
+          )}
 
           {customIconStorageFailed && (
             <div className="platform-layout-group-error" role="alert">
@@ -1124,11 +1232,13 @@ export function PlatformLayoutModal({
               </div>
               <div className="platform-layout-bulk-cell">
                 <label className="platform-layout-bulk-toggle">
-                  <input
-                    type="checkbox"
-                    checked={sidebarBulkEnabled}
-                    onChange={() => handleBulkSidebar(!sidebarBulkEnabled)}
-                  />
+                  {!isClassicSidebar && (
+                    <input
+                      type="checkbox"
+                      checked={sidebarBulkEnabled}
+                      onChange={() => handleBulkSidebar(!sidebarBulkEnabled)}
+                    />
+                  )}
                   <span>{t('platformLayout.sidebarToggle', '侧边栏')}</span>
                 </label>
               </div>
@@ -1157,25 +1267,68 @@ export function PlatformLayoutModal({
           </div>
 
           <SortableLayoutList
-            items={entries.map(({ id }) => id)}
+            items={isClassicSidebar ? [...classicSections.sidebar, ...classicSections.more] : entries.map(({ id }) => id)}
+            dropTargets={isClassicSidebar ? {
+              [SIDEBAR_DROP_TARGET]: classicSidebarTitle,
+              ...(!classicSidebarFull ? { [SIDEBAR_END_DROP_TARGET]: sidebarEndLabel } : {}),
+            } : undefined}
             className="platform-layout-list"
             onSortingChange={setSorting}
-            onReorder={(activeId, overId) => {
-              const from = layoutEntryOrderIds.findIndex((id) => id === activeId);
-              const to = layoutEntryOrderIds.findIndex((id) => id === overId);
-              if (from >= 0 && to >= 0) commitLayoutEntryOrder(arrayMove(layoutEntryOrderIds, from, to));
-            }}
+            onReorder={reorderEntries}
           >
-            {entries.map((entry) => {
+            {rows.map((entry) => {
+              if (typeof entry === 'string') {
+                if (entry === SIDEBAR_END_DROP_TARGET) {
+                  return (
+                    <SortableLayoutDropTarget key={entry} id={entry} className="platform-layout-sidebar-slot">
+                      {sidebarEndLabel}
+                    </SortableLayoutDropTarget>
+                  );
+                }
+                return (
+                  <SortableLayoutDropTarget key={entry} id={entry} className="platform-layout-section-title">
+                    <h3>{classicSidebarTitle}</h3>
+                  </SortableLayoutDropTarget>
+                );
+              }
+              if (entry.type === 'shortcut' && entry.group && entry.defaultPlatformId) {
+                const icon = resolveGroupChildIcon(entry.group, entry.defaultPlatformId);
+                const disabled = isSidebarToggleDisabled(entry.id);
+                return (
+                  <SortableLayoutItem key={entry.id} id={entry.id} className="platform-layout-entry">
+                    {(handle) => (
+                      <div className="platform-layout-row is-platform-shortcut">
+                        <div className="platform-layout-main">
+                          <button type="button" className="platform-layout-drag-trigger" {...handle}
+                            aria-label={t('platformLayout.dragHandleLabel')}>
+                            <GripVertical size={14} className="drag-handle" />
+                          </button>
+                          <div className="platform-layout-icon">
+                            {icon.iconKind === 'custom' && icon.iconCustomDataUrl
+                              ? <img src={icon.iconCustomDataUrl} alt="" className="platform-layout-group-icon" width={18} height={18} />
+                              : renderPlatformIcon(icon.iconPlatformId, 18)}
+                          </div>
+                          <span className="platform-layout-name" title={`${entry.group!.name} · ${entry.label}`}>{entry.label}</span>
+                        </div>
+                        <div className="platform-layout-shortcut-controls">
+                          <label className="platform-layout-toggle" title={disabled ? classicSidebarHint : undefined}>
+                            <input type="checkbox" checked={isSidebarEntrySelected(entry.id)} disabled={disabled}
+                              onChange={(event) => setSidebarSelection(entry.id, event.target.checked)} />
+                            <span>{t('platformLayout.sidebarToggle')}</span>
+                          </label>
+                        </div>
+                      </div>
+                    )}
+                  </SortableLayoutItem>
+                );
+              }
               const selected = isSidebarEntrySelected(entry.id);
               const isGroup = entry.type === 'group' && !!entry.group;
               const groupId = entry.id;
               const groupExpanded = isGroup && expandedGroupIds.includes(groupId);
-              const groupTrayEnabled = isGroup
-                  ? entry.platformIds.every((platformId) => traySet.has(platformId))
-                  : entry.defaultPlatformId
-                    ? traySet.has(entry.defaultPlatformId)
-                    : false;
+              const trayPlatforms = entry.platformIds.filter(isTrayPlatform);
+              const trayUnavailable = trayPlatforms.length === 0;
+              const groupTrayEnabled = !trayUnavailable && trayPlatforms.every((id) => traySet.has(id));
               // 分组整组启用状态：组内所有平台都启用时才勾选
               const groupAllEnabled =
                 isGroup &&
@@ -1210,7 +1363,7 @@ export function PlatformLayoutModal({
                         type="button"
                         className="platform-layout-drag-trigger"
                         {...handle}
-                        onClick={(event) => event.stopPropagation()}
+                              onClick={(event) => event.stopPropagation()}
                         aria-label={t('platformLayout.dragHandleLabel', '拖拽排序')}
                       >
                         <GripVertical size={16} className="drag-handle" />
@@ -1296,11 +1449,12 @@ export function PlatformLayoutModal({
                         </label>
                       )}
 
-                      <label className="platform-layout-toggle">
+                      <label className="platform-layout-toggle" title={isSidebarToggleDisabled(entry.id) ? classicSidebarHint : undefined}>
                         <input
                           type="checkbox"
                           checked={selected}
-                          onChange={(event) => setSidebarSelection(entry, event.target.checked)}
+                          disabled={isSidebarToggleDisabled(entry.id)}
+                          onChange={(event) => setSidebarSelection(entry.id, event.target.checked)}
                         />
                         <span>{t('platformLayout.sidebarToggle', '侧边栏显示')}</span>
                       </label>
@@ -1317,14 +1471,15 @@ export function PlatformLayoutModal({
                       </label>
 
                       <label
-                        className="platform-layout-toggle"
+                        className={`platform-layout-toggle ${trayUnavailable ? 'is-disabled' : ''}`}
                       >
                         <input
                           type="checkbox"
                           checked={groupTrayEnabled}
+                          disabled={trayUnavailable}
                           onChange={() => {
                             const target = !groupTrayEnabled;
-                            entry.platformIds.forEach((platformId) => setTrayPlatform(platformId, target));
+                            trayPlatforms.forEach((platformId) => setTrayPlatform(platformId, target));
                           }}
                         />
                         <span>{t('platformLayout.trayToggle', '菜单栏显示')}</span>
@@ -1420,7 +1575,7 @@ export function PlatformLayoutModal({
                       >
                       {entry.platformIds.map((platformId) => {
                         const childEntryId = makePlatformEntryId(platformId);
-                        const childSidebarSelected = sidebarSet.has(childEntryId);
+                        const childSidebarSelected = isSidebarEntrySelected(childEntryId);
                         const isDefault = entry.group?.defaultPlatformId === platformId;
                         const childIcon = resolveGroupChildIcon(entry.group!, platformId);
                         const childName = resolveGroupChildName(
@@ -1479,11 +1634,12 @@ export function PlatformLayoutModal({
                                 />
                                 <span>{t('platformLayout.enabledToggle', '启用')}</span>
                               </label>
-                              <label className="platform-layout-toggle">
+                              <label className="platform-layout-toggle" title={isSidebarToggleDisabled(childEntryId) ? classicSidebarHint : undefined}>
                                 <input
                                   type="checkbox"
                                   checked={childSidebarSelected}
-                                  onChange={(event) => setSidebarEntry(childEntryId, event.target.checked)}
+                                  disabled={isSidebarToggleDisabled(childEntryId)}
+                                  onChange={(event) => setSidebarSelection(childEntryId, event.target.checked)}
                                 />
                                 <span>{t('platformLayout.sidebarToggle', '侧边栏显示')}</span>
                               </label>

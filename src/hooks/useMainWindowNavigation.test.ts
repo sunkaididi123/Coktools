@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deferred, loadHookModule, settlePromises } from '../../tests/helpers/reactHookHarness';
-import { isMainWindowNavigablePage, type Page } from '../types/navigation';
+import { isMainWindowNavigablePage, isPageAvailable, type Page } from '../types/navigation';
 
 function fixture() {
   const config = deferred<{ startup_page?: string }>();
@@ -18,7 +18,7 @@ function fixture() {
       pendingReads++;
       return pending.promise;
     } },
-    '../types/navigation': { isMainWindowNavigablePage },
+    '../types/navigation': { isMainWindowNavigablePage, isPageAvailable },
     '../utils/codexRequestLogsNavigation': { requestCodexRequestLogsNavigation(target: string) {
       if (target !== 'codex-request-logs') return false;
       logs.push(target);

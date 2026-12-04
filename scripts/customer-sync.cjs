@@ -9,7 +9,11 @@ function git(root, args, options = {}) {
   const { trim = true, ...processOptions } = options;
   const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...processOptions });
   if (r.error) throw r.error;
-  if (r.status !== 0) throw new Error(`git ${args[0]} failed: ${r.stderr || r.stdout}`);
+  if (r.status !== 0) {
+    const detail = r.stderr || r.stdout;
+    const conflicts = args[0] === 'apply' ? detail.split('\n').filter(line => /with conflicts|^error:|^U /.test(line)) : [];
+    throw new Error(`git ${args[0]} failed: ${conflicts.length ? conflicts.join('\n') : detail}`);
+  }
   return trim ? r.stdout.trim() : r.stdout;
 }
 function version(tag) {
@@ -92,7 +96,11 @@ function applyRelease(root, { previous, incoming, tag, policy }) {
   // Keep reviewed workflows and policy; do not import upstream release jobs or the deleted banner.
   const exclusions = ['.github/workflows/**', '.github/customer-*', 'scripts/customer-*',
     'CUSTOMER_RELEASE.md', 'src-tauri/tauri.conf.json', 'src/components/TopCenterPromoBanner.tsx',
-    'src/pages/ApiKeyFunPage.*', 'src/components/apiKeyFun/**', 'src/components/layout/SideNavCampaign.css'];
+    'src/pages/ApiKeyFunPage.*', 'src/components/apiKeyFun/**', 'src/components/layout/SideNavCampaign.css',
+    // These customer checks must survive upstream test-suite cleanup.
+    'src/components/PlatformLayoutModal.test.ts', 'src/hooks/useMainWindowNavigation.test.ts',
+    'src/stores/usePlatformLayoutStore.test.ts', 'src/pages/App.qoderNavigation.test.ts',
+    'src/pages/App.customerNavigation.test.ts', 'tests/helpers/reactHookHarness.ts'];
   const patch = git(root, ['diff', '--binary', '--full-index', previous, incoming, '--', '.',
     ...exclusions.map(p => `:(exclude)${p}`)], { trim: false });
   if (patch) git(root, ['apply', '--3way', '--index', '--whitespace=nowarn', '-'], { input: patch });

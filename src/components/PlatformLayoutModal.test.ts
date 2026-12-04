@@ -93,7 +93,7 @@ function findCheckboxes(tree: any) {
   return checkboxes;
 }
 
-function renderLayoutModal(sidebarEntryIds: string[]) {
+function renderLayoutModal(sidebarEntryIds: string[], mode = 'original') {
   const orderedEntryIds = [
     GROUP_ENTRY_ID,
     ...PLATFORM_IDS.filter((id) => !GROUP_PLATFORM_IDS.includes(id)).map((id) => `platform:${id}`),
@@ -155,6 +155,7 @@ function renderLayoutModal(sidebarEntryIds: string[]) {
     './SortableLayoutList': {
       SortableLayoutList: ({ children }: any) => children,
       SortableLayoutItem: ({ children }: any) => children({}),
+      SortableLayoutDropTarget: ({ children }: any) => children,
     },
     './SingleSelectDropdown': { SingleSelectDropdown: () => null },
     'lucide-react': {
@@ -173,8 +174,11 @@ function renderLayoutModal(sidebarEntryIds: string[]) {
     '../assets/icons/apikey-fun.png': 'api-relay.png',
     '../types/platform': {
       isMenuVisiblePlatform: () => true,
+      isTrayPlatform: () => true,
       MENU_VISIBLE_PLATFORM_IDS: PLATFORM_IDS,
     },
+    '../stores/useRemoteConfigStore': { useRemoteConfigStore: (selector: any) => selector({ hiddenPlatformIds: [] }) },
+    '../stores/useSideNavLayoutStore': { useSideNavLayoutStore: (selector: any) => selector({ mode, classicPlatformSections: null, setClassicPlatformSections: () => {} }) },
     '../stores/useSponsorStore': {
       useSponsorStore: (selector: (state: any) => unknown) =>
         selector({ state: { sponsorModule: true } }),
@@ -256,7 +260,7 @@ test('sidebar bulk selection enables every entry past the former 3 / 6 caps', ()
   assert.equal(platforms.length, orderedEntryIds.length - 1 + GROUP_PLATFORM_IDS.length);
   // No entry is capped by the selection count any more, so nothing gets disabled.
   assert.ok(platforms.every(({ element }) => !element.props.disabled));
-  assert.equal(group.element.props.disabled, undefined);
+  assert.equal(Boolean(group.element.props.disabled), false);
 
   const [fullBulk] = sidebarCheckboxes(h.flush());
   fullBulk.element.props.onChange();
@@ -283,4 +287,11 @@ test('customer layout has no relay entry or controls even with the old relay ena
   const { tree, storeState } = renderLayoutModal([]);
   assert.equal(storeState.apiRelayDashboardVisible, true);
   assert.doesNotMatch(elementText(tree), /nav\.apiRelay|apiRelayTrayDisabled/);
+});
+
+test('classic sidebar layout also omits the retired relay entry and its controls', () => {
+  const { tree, h } = renderLayoutModal(['platform:codex'], 'classic');
+  assert.doesNotMatch(elementText(tree), /nav\.apiRelay|apiRelayTrayDisabled/);
+  assert.ok(elementText(tree).includes('platformLayout.sidebarSelected'));
+  h.unmount();
 });
