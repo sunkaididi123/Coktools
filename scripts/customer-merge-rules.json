@@ -1,0 +1,12 @@
+[
+  {
+    "file": "src/pages/DashboardPage.tsx",
+    "base": "  const visibleDashboardEntryOrder = useMemo<DashboardEntryId[]>(() => {\n    const result: DashboardEntryId[] = [...visibleEntryOrder];\n    if (!apiRelayDashboardEnabled) {\n      return result;\n    }\n    const insertIndex = Math.max(0, Math.min(apiRelayEntryOrder, result.length));\n    result.splice(insertIndex, 0, API_RELAY_LAYOUT_ENTRY_ID);\n    return result;\n  }, [apiRelayDashboardEnabled, apiRelayEntryOrder, visibleEntryOrder]);\n",
+    "customer": "  const visibleDashboardEntryOrder = visibleEntryOrder;\n"
+  },
+  {
+    "file": "src/pages/SettingsPageView.tsx",
+    "base": "            <div className=\"credits-list\">\n              <button className=\"credit-item\" onClick={() => openLink('https://github.com/jlcodes99')}>\n                <div className=\"credit-icon\"><User size={24} /></div>\n                <h3>{t('settings.about.author')}</h3>\n                <p>jlcodes99</p>\n              </button>\n              \n              \n              <button className=\"credit-item\" onClick={() => openLink('https://github.com/jlcodes99/cockpit-tools')}>\n                <div className=\"credit-icon\" style={{ color: 'var(--text-primary)' }}><Github size={24} /></div>\n                <h3>{t('settings.about.github')}</h3>\n                <p>cockpit-tools</p>\n              </button>\n\n              <button className=\"credit-item\" onClick={() => openLink('https://github.com/jlcodes99/cockpit-tools/blob/main/docs/DONATE.md')}>\n                <div className=\"credit-icon\" style={{ color: '#ef4444' }}><Heart size={24} /></div>\n                <h3>{t('settings.about.sponsor')}</h3>\n                <p>{t('settings.about.sponsorDesc', 'Donate')}</p>\n              </button>\n\n              <button className=\"credit-item\" onClick={() => openLink('https://github.com/jlcodes99/cockpit-tools/issues')}>\n                <div className=\"credit-icon\" style={{ color: '#3b82f6' }}><MessageSquare size={24} /></div>\n                <h3>{t('settings.about.feedback', '意见反馈')}</h3>\n                <p>{t('settings.about.feedbackDesc', 'Issues')}</p>\n              </button>\n            </div>\n",
+    "customer": ""
+  }
+]

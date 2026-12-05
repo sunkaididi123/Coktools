@@ -7,6 +7,8 @@ const { git, compare, version, customerVersion, setApplicationVersion, applyRele
 const { verify } = require('./customer-verify.cjs');
 const { main: publish } = require('./customer-publish.cjs');
 const { signedParts } = require('./customer-test-fixtures.cjs');
+const boundaryRules = require('./customer-merge-rules.json');
+const { resolveBoundary } = require('./customer-merge.cjs');
 
 const policy = {
   repository: 'sunkaididi123/Coktools', upstream: 'jlcodes99/cockpit-tools', branch: 'customer',
@@ -33,7 +35,7 @@ function config(v) {
     app: { windows: [{ label: 'main', title: 'Coktools' }] },
     bundle: { createUpdaterArtifacts: true }, plugins: { updater: { pubkey: policy.pubkey, endpoints: [policy.endpoint] } } };
 }
-function fixture(t) {
+function fixture(t, withBoundaryRules = false) {
   const root = scratch(t);
   git(root, ['init', '-b', 'upstream']);
   git(root, ['config', 'user.name', 'Customer automation test']);
@@ -61,10 +63,12 @@ function fixture(t) {
   write(root, 'tests/helpers/reactHookHarness.ts', 'customer test harness\n');
   write(root, 'feature.txt', 'original feature\n');
   write(root, 'src/components/TopCenterPromoBanner.tsx', 'official banner v1\n');
+  if (withBoundaryRules) for (const rule of boundaryRules) write(root, rule.file, '// before\n' + rule.base + '// after\n');
   git(root, ['add', '.']); git(root, ['commit', '-m', 'Upstream base']);
   const previous = git(root, ['rev-parse', 'HEAD']);
   git(root, ['checkout', '-b', 'customer']);
   git(root, ['rm', 'src/components/TopCenterPromoBanner.tsx']);
+  if (withBoundaryRules) for (const rule of boundaryRules) write(root, rule.file, '// before\n' + rule.customer + '// after\n');
   write(root, '.github/customer-upstream.json', { tag: 'v1.0.0', commit: previous });
   git(root, ['add', '.']); git(root, ['commit', '-m', 'Customer policy']);
   return { root, previous, policy };
@@ -233,4 +237,45 @@ test('a matching unpublished draft can resume upload and publication', t => {
     return args[0] === 'api' ? JSON.stringify({ draft: true, target_commitish: sha }) : '';
   } });
   assert.deepEqual(calls.slice(1).map(c => c[1]), ['upload', 'upload', 'upload', 'edit']);
+});
+
+
+test('reviewed boundary rules reject changed, duplicated and unrecognized content', () => {
+  for (const rule of boundaryRules) {
+    assert.equal(resolveBoundary(rule.file, rule.customer, rule.base, 'new feature\n' + rule.base), 'new feature\n' + rule.customer);
+    assert.equal(resolveBoundary(rule.file, rule.customer, rule.base, rule.base + 'new feature\n'), rule.customer + 'new feature\n');
+    assert.equal(resolveBoundary(rule.file, rule.customer + 'other edit', rule.base, rule.base + 'new\n'), null);
+    assert.equal(resolveBoundary(rule.file, rule.customer, rule.base, rule.base.replace('const', 'let').replace('credits-list', 'new-cards') + 'new\n'), null);
+    assert.equal(resolveBoundary(rule.file, rule.customer, rule.base, rule.base + rule.base), null);
+    assert.equal(resolveBoundary('unreviewed.tsx', rule.customer, rule.base, rule.base + 'new\n'), null);
+  }
+});
+
+test('real reviewed removals merge adjacent upstream features without restoring relay or About cards', t => {
+  const f = fixture(t, true);
+  const incoming = upstreamRelease(f.root, '1.0.1', root => {
+    for (const [index, rule] of boundaryRules.entries()) {
+      const source = index === 0 ? rule.base + 'const newLaunchFeature = true;\n' : '<NewDesktopCliSection />\n' + rule.base;
+      write(root, rule.file, '// before\n' + source + '// after\n');
+    }
+  });
+  applyRelease(f.root, { ...f, incoming, tag: 'v1.0.1' });
+  assert.match(fs.readFileSync(path.join(f.root, boundaryRules[0].file), 'utf8'), /newLaunchFeature/);
+  assert.match(fs.readFileSync(path.join(f.root, boundaryRules[1].file), 'utf8'), /NewDesktopCliSection/);
+  assert.equal(verify(f.root, { built: false }).version, '1.0.1');
+  assert.equal(git(f.root, ['status', '--porcelain']), '');
+});
+
+test('an unrelated conflict blocks even a reviewed boundary resolution', t => {
+  const f = fixture(t, true);
+  write(f.root, 'feature.txt', 'customer choice\n');
+  git(f.root, ['add', '.']); git(f.root, ['commit', '-m', 'Independent feature change']);
+  const before = git(f.root, ['rev-parse', 'HEAD']);
+  const incoming = upstreamRelease(f.root, '1.0.1', root => {
+    const rule = boundaryRules[0];
+    write(root, rule.file, '// before\n' + rule.base + 'const anotherFeature = true;\n// after\n');
+  });
+  assert.throws(() => applyRelease(f.root, { ...f, incoming, tag: 'v1.0.1' }), /git apply failed/);
+  assert.equal(git(f.root, ['rev-parse', 'HEAD']), before);
+  assert.ok(git(f.root, ['diff', '--name-only', '--diff-filter=U']).includes('feature.txt'));
 });

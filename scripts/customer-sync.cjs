@@ -4,6 +4,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { verify } = require('./customer-verify.cjs');
 const { platforms, spec } = require('./customer-artifacts.cjs');
+const { resolveCustomerBoundaryConflicts } = require('./customer-merge.cjs');
 
 function git(root, args, options = {}) {
   const { trim = true, ...processOptions } = options;
@@ -103,7 +104,14 @@ function applyRelease(root, { previous, incoming, tag, policy }) {
     'src/pages/App.customerNavigation.test.ts', 'tests/helpers/reactHookHarness.ts'];
   const patch = git(root, ['diff', '--binary', '--full-index', previous, incoming, '--', '.',
     ...exclusions.map(p => `:(exclude)${p}`)], { trim: false });
-  if (patch) git(root, ['apply', '--3way', '--index', '--whitespace=nowarn', '-'], { input: patch });
+  if (patch) {
+    try {
+      git(root, ['apply', '--3way', '--index', '--whitespace=nowarn', '-'], { input: patch });
+    } catch (error) {
+      // A failed patch (rather than a staged textual conflict) is never bypassed.
+      if (/^error:/m.test(error.message) || !resolveCustomerBoundaryConflicts(root, git)) throw error;
+    }
+  }
   fs.writeFileSync(path.join(root, 'src-tauri/tauri.conf.json'), JSON.stringify(config, null, 2) + '\n');
   setApplicationVersion(root, releaseVersion);
   fs.writeFileSync(path.join(root, '.github/customer-upstream.json'), JSON.stringify({ tag, commit: incoming }, null, 2) + '\n');
