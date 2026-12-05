@@ -109,7 +109,7 @@ function applyRelease(root, { previous, incoming, tag, policy }) {
       git(root, ['apply', '--3way', '--index', '--whitespace=nowarn', '-'], { input: patch });
     } catch (error) {
       // A failed patch (rather than a staged textual conflict) is never bypassed.
-      if (/^error:/m.test(error.message) || !resolveCustomerBoundaryConflicts(root, git)) throw error;
+      if (/\berror:/m.test(error.message) || !resolveCustomerBoundaryConflicts(root, git)) throw error;
     }
   }
   fs.writeFileSync(path.join(root, 'src-tauri/tauri.conf.json'), JSON.stringify(config, null, 2) + '\n');
