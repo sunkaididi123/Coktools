@@ -1,6 +1,6 @@
 # Coktools 客户版
 
-基于 [Cockpit Tools](https://github.com/jlcodes99/cockpit-tools) v1.6.3（`b9baea20e0ac50f9f830622d3a34e9180b0d84e4`）。原项目作者、许可证和第三方署名保留在仓库中。
+基于 [Cockpit Tools](https://github.com/jlcodes99/cockpit-tools) v1.6.3（`4606f8c47b346715093858f0e01c7bff1bd2244e`）。原项目作者、许可证和第三方署名保留在仓库中。
 
 ## 1.6.3：重新获取 Google refresh_token
 
