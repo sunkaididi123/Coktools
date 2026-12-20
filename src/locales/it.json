@@ -11221,5 +11221,28 @@
     "currentHint": "Questo account è già attivo. Non occorre cambiarlo.",
     "hidden": "Account non visibile. Controlla ricerca, filtri e gruppi o aggiorna l’elenco.",
     "disabled": "Verifica il suggerimento del pulsante e lo stato dell’account."
+  },
+  "googleReauth": {
+    "title": "Get a new Google refresh_token",
+    "description": "Choose this Google account in your browser and approve access again. Only a newly returned refresh_token that differs from the saved token will be accepted. Your account details stay in place.",
+    "start": "Sign in to Google again",
+    "waiting": "Waiting for Google authorization…",
+    "success": "A new refresh_token has been verified and saved.",
+    "copy": "Copy new refresh_token",
+    "applyHint": "To use the new authorization in Antigravity, switch to this account again. Previously exported files are not updated automatically.",
+    "failed": "Authorization failed. Your saved account was not changed. Check the network and try again.",
+    "copyFailed": "Could not copy the token. Please try again.",
+    "errors": {
+      "GOOGLE_REAUTH_ACCOUNT_CHANGED": "This account was changed or reimported during authorization. Close this dialog and try again.",
+      "GOOGLE_REAUTH_ACCOUNT_MISMATCH": "You authorized a different Google account. Select the account shown above and try again.",
+      "GOOGLE_REAUTH_MISSING_REFRESH_TOKEN": "Google did not return a new refresh_token. The saved token was not used as a substitute. Approve the Google consent screen and try again.",
+      "GOOGLE_REAUTH_UNCHANGED_REFRESH_TOKEN": "Google returned the same refresh_token. No replacement was saved. Please start a new authorization and approve access again.",
+      "GOOGLE_REAUTH_INVALID_RESPONSE": "Google returned an incomplete token response. Please try again.",
+      "GOOGLE_REAUTH_BUSY": "An authorization for this account is already in progress. Finish or cancel it first.",
+      "GOOGLE_REAUTH_CANCELLED": "Authorization was cancelled. No new token was saved.",
+      "GOOGLE_REAUTH_TIMEOUT": "Authorization timed out. Please start again.",
+      "GOOGLE_REAUTH_CALLBACK_FAILED": "Could not receive the browser callback. Please try again.",
+      "GOOGLE_REAUTH_SAVE_FAILED": "Could not save the new authorization. Please try again."
+    }
   }
 }

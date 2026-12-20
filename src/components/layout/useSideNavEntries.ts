@@ -176,7 +176,7 @@ export function useSideNavEntries() {
       }
 
       return orderedEntries
-        .map((entry) => {
+        .map<SideNavEntry | null>((entry) => {
           const remainingPlatformIds = entry.platformIds.filter(
             (platformId) => !sidebarMenuPlatformIdSet.has(platformId),
           );

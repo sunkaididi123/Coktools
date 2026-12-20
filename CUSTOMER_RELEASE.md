@@ -1,6 +1,14 @@
 # Coktools 客户版
 
-基于 [Cockpit Tools](https://github.com/jlcodes99/cockpit-tools) v1.5.5（`247e22e0b5d8f49ba74ff9b88573fd56182701bd`）。原项目作者、许可证和第三方署名保留在仓库中。
+基于 [Cockpit Tools](https://github.com/jlcodes99/cockpit-tools) v1.6.3（`b9baea20e0ac50f9f830622d3a34e9180b0d84e4`）。原项目作者、许可证和第三方署名保留在仓库中。
+
+## 1.6.3：重新获取 Google refresh_token
+
+客户版同步官方 1.6.3，保留原有客户版界面和签名更新配置。反重力账号的卡片和列表操作区新增钥匙按钮“重新获取 Google refresh_token”。点击后，在浏览器中选择该 Google 账号并重新确认权限；保存成功后，可以点击“复制新的 refresh_token”。需要把新授权用于反重力客户端时，再次切换到该账号。之前导出的令牌文件不会自动修改。
+
+此操作创建独立的 OAuth 会话，申请离线访问并强制显示账号选择和授权确认页面。它不读取旧授权回调，也不用旧 refresh_token 换取 access_token。后端验证账号一致、令牌非空且与旧值不同后，才更新账号凭据；选错账号、未取得新令牌、取消授权或授权期间账号已被重新导入时不会替换账号。账号 ID、备注、标签和关联设置保留，后台旧请求不能覆盖刚保存的新凭据。
+
+Google 是否签发新令牌由 Google 授权服务决定；本功能不会把相同令牌或缺失令牌当作重新获取成功。不会自动撤销已有 Google 授权。
 
 ## 客户安装
 

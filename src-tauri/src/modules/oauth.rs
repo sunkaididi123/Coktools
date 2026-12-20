@@ -101,6 +101,14 @@ pub(crate) fn oauth_client_config(
 
 /// 生成 OAuth 授权 URL
 pub fn get_auth_url(redirect_uri: &str, state: Option<&str>) -> String {
+    build_auth_url(redirect_uri, state, None)
+}
+
+pub fn get_reauthorization_url(redirect_uri: &str, state: &str, email: &str) -> String {
+    build_auth_url(redirect_uri, Some(state), Some(email))
+}
+
+fn build_auth_url(redirect_uri: &str, state: Option<&str>, login_hint: Option<&str>) -> String {
     let (client_id, _, _) = oauth_client_config(None).expect("默认 OAuth client 配置无效");
     let _ = oauth_agent::user_agent();
     let scopes = vec![
@@ -121,12 +129,15 @@ pub fn get_auth_url(redirect_uri: &str, state: Option<&str>) -> String {
         ("response_type", "code"),
         ("scope", &scopes),
         ("access_type", "offline"),
-        ("prompt", "consent"),
+        ("prompt", if login_hint.is_some() { "consent select_account" } else { "consent" }),
         ("include_granted_scopes", "true"),
     ];
 
     if let Some(state) = state.filter(|value| !value.trim().is_empty()) {
         params.push(("state", state));
+    }
+    if let Some(email) = login_hint {
+        params.push(("login_hint", email));
     }
 
     let url = url::Url::parse_with_params(AUTH_URL, &params).expect("无效的 Auth URL");

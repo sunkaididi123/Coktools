@@ -25,6 +25,7 @@ function renderOverview() {
     '../components/AccountLastUsed': {},
     '../components/antigravity/AntigravityCompactQuotas': {},
     '../components/AntigravityLaunchDialog': {},
+    '../components/antigravity/GoogleReauthorizationModal': {},
     '../components/codex/CodexPlatformLaunch': {},
     '../components/antigravity/AntigravityAccountProxyButton': {},
     '../components/antigravity/AntigravityProxyAccountDialog': {},

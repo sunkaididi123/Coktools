@@ -144,9 +144,9 @@ jobs:
       - name: Install frontend dependencies
         if: steps.reuse.outputs.reused != 'true'
         run: npm ci --no-audit --no-fund
-      - name: Test customer navigation and platform layout
+      - name: Test customer navigation and Google reauthorization
         if: runner.os == 'Windows' && steps.reuse.outputs.reused != 'true'
-        run: npm test -- src/components/PlatformLayoutModal.test.ts src/stores/usePlatformLayoutStore.test.ts src/hooks/useMainWindowNavigation.test.ts src/pages/App.qoderNavigation.test.ts src/pages/App.customerNavigation.test.ts
+        run: npm test -- src/components/PlatformLayoutModal.test.ts src/stores/usePlatformLayoutStore.test.ts src/hooks/useMainWindowNavigation.test.ts src/pages/App.qoderNavigation.test.ts src/pages/App.customerNavigation.test.ts src/components/layout/useSideNavEntries.test.ts src/components/antigravity/GoogleReauthorizationModal.test.ts src/pages/AccountsPage.search.test.ts src/pages/AccountsPage.selection.test.ts
       - name: Build signed Windows installer
         if: runner.os == 'Windows' && steps.reuse.outputs.reused != 'true'
         shell: pwsh

@@ -440,6 +440,45 @@ fn deliver_callback(
         .map_err(|_| "OAuth 回调发送失败，请重新发起授权".to_string())
 }
 
+/// A fresh authorization uses its own listener and state. It never consumes the
+/// cached add-account flow, an imported token, or a previous callback.
+pub async fn fresh_google_oauth_flow(
+    app_handle: &tauri::AppHandle,
+    browser_id: Option<String>,
+    email: &str,
+) -> Result<(OAuthCallback, String), String> {
+    let listeners = bind_callback_listeners().await?;
+    let redirect_uri = callback_redirect_uri(
+        listeners.port,
+        listeners.ipv4.is_some(),
+        listeners.ipv6.is_some(),
+    );
+    let state = uuid::Uuid::new_v4().to_string();
+    let auth_url = oauth::get_reauthorization_url(&redirect_uri, &state, email);
+    super::authorization_browser::open_link(app_handle, browser_id, &auth_url).await?;
+
+    let callback = timeout(OAUTH_FLOW_WAIT_TIMEOUT, async {
+        loop {
+            let accepted = tokio::select! {
+                result = accept_callback(&listeners.ipv4) => result,
+                result = accept_callback(&listeners.ipv6) => result,
+            };
+            let (mut stream, _) = accepted.map_err(|_| "GOOGLE_REAUTH_CALLBACK_FAILED".to_string())?;
+            if let Some(result) = process_callback_request(&mut stream, listeners.port, &state).await {
+                return result.map(|code| {
+                    let (outcome, receiver) = oneshot::channel();
+                    tokio::spawn(respond_to_browser(stream, receiver));
+                    OAuthCallback { code, outcome: Some(outcome) }
+                });
+            }
+        }
+    })
+    .await
+    .map_err(|_| "GOOGLE_REAUTH_TIMEOUT".to_string())??;
+
+    Ok((callback, redirect_uri))
+}
+
 async fn ensure_oauth_flow_prepared(app_handle: &tauri::AppHandle) -> Result<String, String> {
     use tauri::Emitter;
 

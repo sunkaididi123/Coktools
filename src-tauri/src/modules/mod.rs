@@ -224,6 +224,7 @@ pub mod macos_native_menu;
 pub mod main_window_state;
 pub(crate) mod mfa_vault_store;
 pub mod oauth;
+pub(crate) mod google_reauthorization;
 pub mod oauth_pending_state;
 pub mod oauth_server;
 pub mod openclaw_auth;

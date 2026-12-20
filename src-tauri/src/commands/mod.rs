@@ -52,6 +52,7 @@ mod linux_terminal;
 pub mod logs;
 pub mod oauth;
 pub mod orca;
+pub mod google_reauthorization;
 pub mod provider_current;
 pub mod qoder;
 pub mod qoder_cn;

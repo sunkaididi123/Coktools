@@ -11221,5 +11221,28 @@
     "currentHint": "当前账号已生效，无需再次切换。",
     "hidden": "当前视图中找不到该账号。请检查搜索、筛选和分组，或刷新列表。",
     "disabled": "请先查看按钮提示和账号状态，确认此账号支持该操作。"
+  },
+  "googleReauth": {
+    "title": "重新获取 Google refresh_token",
+    "description": "将在浏览器中重新选择此 Google 账号并确认授权。仅接受本次授权返回、且与已保存旧值不同的 refresh_token，账号资料会保留。",
+    "start": "重新登录 Google 并授权",
+    "waiting": "等待 Google 授权，请在浏览器中完成确认…",
+    "success": "已确认取得新的 refresh_token，并保存到此账号。",
+    "copy": "复制新的 refresh_token",
+    "applyHint": "需要在反重力中使用新授权时，请再次切换到此账号。之前导出的文件不会自动更新。",
+    "failed": "授权未完成，原账号数据未改变。请检查网络后重新尝试。",
+    "copyFailed": "复制失败，请重试。",
+    "errors": {
+      "GOOGLE_REAUTH_ACCOUNT_CHANGED": "授权期间此账号已被修改或重新导入，请关闭窗口后重试。",
+      "GOOGLE_REAUTH_ACCOUNT_MISMATCH": "本次授权的 Google 账号与上方账号不一致，请选择正确账号重新授权。",
+      "GOOGLE_REAUTH_MISSING_REFRESH_TOKEN": "Google 本次没有返回新的 refresh_token，未使用旧令牌代替。请在 Google 授权页面确认权限后重试。",
+      "GOOGLE_REAUTH_UNCHANGED_REFRESH_TOKEN": "Google 返回的 refresh_token 与旧值相同，未保存为新令牌。请重新发起授权并确认权限。",
+      "GOOGLE_REAUTH_INVALID_RESPONSE": "Google 返回的令牌信息不完整，请重新授权。",
+      "GOOGLE_REAUTH_BUSY": "此账号已有正在进行的授权，请先完成或取消。",
+      "GOOGLE_REAUTH_CANCELLED": "已取消授权，未保存新令牌。",
+      "GOOGLE_REAUTH_TIMEOUT": "等待授权超时，请重新发起。",
+      "GOOGLE_REAUTH_CALLBACK_FAILED": "未能接收浏览器授权回调，请重试。",
+      "GOOGLE_REAUTH_SAVE_FAILED": "保存新授权失败，请重试。"
+    }
   }
 }

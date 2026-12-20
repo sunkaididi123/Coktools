@@ -16,6 +16,7 @@ import { useState, useEffect, useMemo, useRef, useCallback, Fragment, MouseEvent
 import { createPortal } from 'react-dom'
 import {
   RefreshCw,
+  KeyRound,
   Upload,
   Trash2,
   X,
@@ -38,6 +39,7 @@ import { useTranslation } from 'react-i18next'
 import { AccountLastUsed } from '../components/AccountLastUsed'
 import { AntigravityLaunchDialog } from '../components/AntigravityLaunchDialog'
 import { CodexPlatformLaunch } from '../components/codex/CodexPlatformLaunch'
+import { GoogleReauthorizationModal } from '../components/antigravity/GoogleReauthorizationModal'
 import { AntigravityAccountProxyButton } from '../components/antigravity/AntigravityAccountProxyButton'
 import { useAntigravityProxyStore } from '../stores/useAntigravityProxyStore'
 import { setAntigravityRuntimeTarget, type AntigravityLaunchClient, type AntigravityRuntimeTarget } from '../utils/antigravityRuntimeTarget'
@@ -397,6 +399,7 @@ export function useAccountsPageController({ onNavigate }: AccountsPageProps) {
 
   const [selectedIds, setSelected] = useState<Set<string>>(new Set())
   const [showAddModal, setShowAddModal] = useState(false)
+  const [googleReauthorizationAccount, setGoogleReauthorizationAccount] = useState<Account | null>(null)
   const [addTab, setAddTab] = useState<'oauth' | 'token' | 'import'>('oauth')
   const [refreshing, setRefreshing] = useState<Set<string>>(new Set())
   const [refreshingAll, setRefreshingAll] = useState(false)
@@ -2795,6 +2798,13 @@ export function useAccountsPageController({ onNavigate }: AccountsPageProps) {
             <AntigravityQuotaStatusNotice account={account} onDetails={() => setShowErrorModal(account.id)} />
             {!modernAccounts && lastUsed}
             <div className="antigravity-card-actions">
+              {!isPendingAntigravityAccount(account) && (
+                <button type="button" className="card-action-btn"
+                  onClick={() => setGoogleReauthorizationAccount(account)}
+                  title={t('googleReauth.title')} aria-label={t('googleReauth.title')}>
+                  <KeyRound size={14} />
+                </button>
+              )}
               {isPendingAntigravityAccount(account) && (
                 <button
                   type="button"
@@ -3377,6 +3387,13 @@ export function useAccountsPageController({ onNavigate }: AccountsPageProps) {
           </td>
           <td className="sticky-action-cell table-action-cell">
             <div className="action-buttons">
+              {!isPendingAntigravityAccount(account) && (
+                <button type="button" className="action-btn"
+                  onClick={() => setGoogleReauthorizationAccount(account)}
+                  title={t('googleReauth.title')} aria-label={t('googleReauth.title')}>
+                  <KeyRound size={16} />
+                </button>
+              )}
               {isPendingAntigravityAccount(account) && (
                 <button type="button" className="action-btn" onClick={() => openPendingOAuthAccount(account)} title={t('common.shared.addModal.oauth', 'OAuth 授权')}>
                   <Globe size={16} />
@@ -3518,6 +3535,15 @@ export function useAccountsPageController({ onNavigate }: AccountsPageProps) {
 
   return {
     launchAccount: accounts.find((account) => account.id === launchAccountId),
+    googleReauthorizationAccount,
+    closeGoogleReauthorization: () => setGoogleReauthorizationAccount(null),
+    onGoogleReauthorized: (account: Account) => {
+      void Promise.allSettled([
+        fetchAccounts({ background: true, fresh: true }),
+        fetchCurrentAccount(antigravityRuntimeTarget, { fresh: true }),
+        emitAccountsChanged({ platformId: 'antigravity', accountId: account.id, reason: 'oauth' }),
+      ]);
+    },
     closeLaunchDialog: () => setLaunchAccountId(null),
     confirmLaunchSwitch,
     grouping,
@@ -3740,6 +3766,12 @@ export function AccountsPage(props: AccountsPageProps) {
   const badge = tier && <span className={`tier-badge ${tier.className}`} title={tier.rawTier || tier.label}>{tier.label}</span>;
   return <>
     <AccountsOverviewView {...controller} />
+    {controller.googleReauthorizationAccount && <GoogleReauthorizationModal
+      key={controller.googleReauthorizationAccount.id}
+      account={controller.googleReauthorizationAccount}
+      accountLabel={controller.maskAccountText(controller.googleReauthorizationAccount.email)}
+      onClose={controller.closeGoogleReauthorization}
+      onSaved={controller.onGoogleReauthorized} />}
     {launchAccount && codexLaunch && <CodexPlatformLaunch key={launchAccount.id} platform="antigravity"
       accountId={launchAccount.id} accountLabel={label ?? ''} maskAccountText={controller.maskAccountText} badge={badge}
       onClose={() => { setCodexLaunch(false); closeLaunchDialog(); }} />}

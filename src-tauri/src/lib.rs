@@ -953,6 +953,9 @@ pub fn run() {
             commands::oauth::complete_oauth_login,
             commands::oauth::submit_oauth_callback_url,
             commands::oauth::cancel_oauth_login,
+            commands::google_reauthorization::prepare_google_reauthorization,
+            commands::google_reauthorization::start_google_reauthorization,
+            commands::google_reauthorization::cancel_google_reauthorization,
             // Import/Export Commands
             commands::import::import_from_old_tools,
             commands::import::import_from_local,

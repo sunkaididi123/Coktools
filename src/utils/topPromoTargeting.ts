@@ -1,7 +1,7 @@
 import type { Page } from '../types/navigation';
 import type { TopRightAd } from '../types/topRightAd';
 
-const TOP_PROMO_DEFAULT_EXCLUDED_PAGES: readonly Page[] = ['api-relay', 'settings'];
+const TOP_PROMO_DEFAULT_EXCLUDED_PAGES: readonly Page[] = ['settings'];
 
 const TOP_PROMO_PAGE_PLATFORM_TARGETS: Partial<Record<Page, readonly string[]>> = {
   overview: ['antigravity', 'antigravity-ide'],
