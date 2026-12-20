@@ -144,6 +144,8 @@ export function T3codeAccountLinkPage({ onNavigate }: T3codeAccountLinkPageProps
       )}
 
       <T3codeOverviewSection
+        adding={modal?.kind === 'add'}
+        closeAdd={() => setModal(null)}
         workspace={controller.activeWorkspace}
         instanceOptions={instanceOptions}
         targetId={controller.targetId}
@@ -168,6 +170,7 @@ export function T3codeAccountLinkPage({ onNavigate }: T3codeAccountLinkPageProps
         onSwitch={(instance) => setModal({ kind: 'switch', instance })}
         onRemove={(instance) => setModal({ kind: 'remove', instance })}
         onConfigureRuntime={(instance) => setModal({ kind: 'runtime', instance })}
+        onRetryModels={(instance) => void controller.retryProviderModels(instance)}
         onRefreshAll={() => void controller.handleRefreshAll()}
         onStartOrRestart={() => void controller.handleStartOrRestart()}
       />

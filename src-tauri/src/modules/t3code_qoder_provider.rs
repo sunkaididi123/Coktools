@@ -86,7 +86,7 @@ impl QoderProvider {
         [auth_dir.join("user"), auth_dir.join("machine_id")]
     }
 
-    pub(super) fn matches_binding(
+    pub(in crate::modules::t3code_provider_bindings) fn matches_binding(
         self,
         state_dir: &Path,
         instance_id: &str,
@@ -126,6 +126,15 @@ impl QoderProvider {
             .collect()
     }
 
+    pub(super) fn load_account(self, id: &str) -> Option<T3CodeBindableAccountView> {
+        let account = if self.domestic {
+            QoderCnAccountStore::default_store().ok()?.load_account(id).ok().flatten()
+        } else {
+            qoder_account::load_account(id)
+        }?;
+        self.account_view(account)
+    }
+
     fn account_view(self, account: QoderAccount) -> Option<T3CodeBindableAccountView> {
         if qoder_channel::credential_source(&account).ok()? != self.source() {
             return None;
@@ -143,6 +152,7 @@ impl QoderProvider {
             region: None,
             plan_badge_kind: None,
             auth_mode: "oauth".to_string(),
+            auth_expired: false,
             is_api_service: false,
             workspace_id: None,
             quota_updated_at: normalize_quota_timestamp(account.usage_updated_at),

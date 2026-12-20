@@ -142,6 +142,8 @@ impl ExecutionPolicy {
 
 #[derive(Clone)]
 pub struct Route {
+    /// Local observation only, never a routing instruction or a wire header.
+    pub session_affinity: Option<crate::models::codex_local_access::CodexSessionAffinity>,
     pub account_id: String,
     /// Credential namespace for continuation state; business membership remains account_id.
     pub continuity_account_id: Option<String>,
@@ -183,6 +185,7 @@ pub struct Route {
 #[derive(Clone, Debug, PartialEq)]
 pub enum RouteServiceTier {
     Default(String),
+    ApiServiceDefault(String),
     MemberOverride(crate::models::codex::CodexAppSpeed),
 }
 
@@ -246,6 +249,8 @@ pub(crate) struct OwnerQuotaRejection {
     pub wait: Option<Duration>,
     /// The original routing decision would have allowed a binding fallback.
     pub binding_unavailable: bool,
+    /// Another eligible account passed the current quota and cooldown checks.
+    pub backup_available: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -263,8 +268,9 @@ pub struct ServiceError {
     /// Proven local build/connect failure before an HTTP request reached upstream.
     /// Timeouts, read failures and WebSocket upgrade failures do not establish this.
     pub upstream_not_sent: bool,
-    /// Internal identity of a candidate rejected by the local quota gate before
-    /// dispatch. This is never exposed in the public error response.
+    /// Internal identity of a candidate rejected by a local pre-dispatch gate
+    /// (quota admission or pre-send authorization validation). This is never
+    /// exposed in the public error response.
     pub local_rejected_account_id: Option<String>,
     /// Local routing evidence for owner-bound recovery, never sent to clients.
     pub(crate) owner_quota: Option<OwnerQuotaRejection>,
@@ -332,6 +338,15 @@ impl ServiceError {
         self
     }
 
+    pub(crate) fn oauth_preparation_failed(&self) -> bool {
+        matches!(
+            (self.status, self.code),
+            (401, "reauthorization_required" | "credentials_unavailable")
+                | (503, "credential_refresh_failed")
+                | (504, "credential_refresh_timeout")
+        )
+    }
+
     pub(crate) fn account_binding_unavailable(&self) -> bool {
         (self.status == 409 && self.code == "account_binding_unavailable")
             || self.owner_quota.as_ref().is_some_and(|quota| quota.binding_unavailable)
@@ -394,14 +409,39 @@ pub struct OfficialFallbackFailure {
 /// An explicitly configured, single-source WorkBuddy native-delegate grant.
 /// Deliberately not Debug/Serialize: the credential is passed only to the private CLI bootstrap.
 pub struct WorkbuddyDelegateSelection {
+    pub image_generation: bool,
+    pub acp_tools: crate::models::codex_local_access::AcpToolCapabilities,
     pub route: Route,
     pub source_generation: String,
     pub access_token: String,
     pub domestic: bool,
     pub effort: String,
+    pub shared_model_catalog: bool,
+    pub antigravity_source: Option<crate::models::Account>,
 }
 
 pub trait Host: Send + Sync + 'static {
+    /// Only a confirmed pool removal retires a manual choice. A paused,
+    /// temporarily unavailable or incompatible member is still in the pool.
+    fn thread_choice_removed<'a>(
+        &'a self, _caller: &'a Caller, _account: &'a str,
+    ) -> BoxFuture<'a, Result<bool, ServiceError>> {
+        Box::pin(async { Ok(false) })
+    }
+
+    /// Local display policy. Account identifiers never become public text.
+    fn switch_notice<'a>(&'a self, _caller: &'a Caller, _from: &'a str,
+        _to: &'a str, _model: &'a str, reason: String) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async move { Some(reason) })
+    }
+
+    /// Only native Cockpit listeners may accept a local profile grant. Profile
+    /// listeners additionally restrict the grant to their own Codex home.
+    fn permits_acp_profile(&self, _home: &std::path::Path) -> bool { false }
+
+    #[cfg(test)]
+    fn antigravity_fixture(&self) -> bool { false }
+
     /// Resolve an explicit native-delegate grant before generic routing, history
     /// rebuilding, account reselection or retry policy can run. None preserves
     /// the existing cloud/text and ordinary provider paths.
@@ -409,6 +449,10 @@ pub trait Host: Send + Sync + 'static {
         &'a self,
         _caller: &'a Caller,
         _public_model: &'a str,
+        _member: Option<&'a str>,
+        _member_required: bool,
+        _effort: Option<&'a str>,
+        _excluded_members: &'a [String],
     ) -> BoxFuture<'a, Result<Option<WorkbuddyDelegateSelection>, ServiceError>> {
         Box::pin(async { Ok(None) })
     }

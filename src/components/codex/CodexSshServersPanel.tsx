@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { useSshServerStore } from '../../stores/useSshServerStore';
-import { sshSyncSucceeded } from '../../utils/sshSyncStatus';
+import { restartableUpload, sshRefreshMessageKey, sshSyncClass, sshSyncSucceeded } from '../../utils/sshSyncStatus';
 import type {
   SshAuthConfig,
   SshCodexSyncResult,
@@ -33,6 +33,7 @@ interface FormState {
   authKind: 'agent' | 'private_key_file';
   privateKeyPath: string;
   syncOnSwitch: boolean;
+  builtinOpenaiRelay: boolean;
 }
 
 const emptyForm: FormState = {
@@ -44,6 +45,7 @@ const emptyForm: FormState = {
   authKind: 'agent',
   privateKeyPath: '',
   syncOnSwitch: true,
+  builtinOpenaiRelay: false,
 };
 
 function formFromServer(server: SshServer): FormState {
@@ -57,6 +59,7 @@ function formFromServer(server: SshServer): FormState {
     authKind: server.auth.kind,
     privateKeyPath: server.auth.kind === 'private_key_file' ? server.auth.path : '',
     syncOnSwitch: server.sync_on_codex_switch,
+    builtinOpenaiRelay: server.builtin_openai_relay,
   };
 }
 
@@ -74,6 +77,7 @@ function draftFromForm(form: FormState): SshServerDraft {
     codex_home: form.codexHome.trim() || '~/.codex',
     auth,
     sync_on_codex_switch: form.syncOnSwitch,
+    builtin_openai_relay: form.builtinOpenaiRelay,
   };
 }
 
@@ -113,9 +117,8 @@ export function CodexSshServersPanel({ embedded = false }: CodexSshServersPanelP
   } | null>(null);
 
   const syncMessage = (sync: SshCodexSyncStatus) => {
-    if (sync.verified && sync.error) {
-      return t('codex.ssh.connectionRefreshFailed', '鉴权已同步，但 SSH 连接刷新未完成，请稍后重试。');
-    }
+    const key = sshRefreshMessageKey(sync);
+    if (key) return t(`codex.ssh.${key}`);
     return sync.error ?? t('codex.ssh.syncFailed', 'SSH 同步失败');
   };
 
@@ -189,11 +192,11 @@ export function CodexSshServersPanel({ embedded = false }: CodexSshServersPanelP
     }
   };
 
-  const handleSync = async (serverId: string) => {
+  const handleSync = async (serverId: string, restartFor?: string) => {
     setBusyServerId(serverId);
     setLocalMessage(null);
     try {
-      const result = await syncNow(serverId);
+      const result = await syncNow(serverId, restartFor);
       setLocalMessage({
         kind: sshSyncSucceeded(result) ? 'success' : 'warning',
         text: sshSyncSucceeded(result)
@@ -401,7 +404,7 @@ export function CodexSshServersPanel({ embedded = false }: CodexSshServersPanelP
                 <em>
                   {t(
                     'codex.ssh.syncOnSwitchHint',
-                    '保存并选中后，Codex 切号会推送鉴权到这台主机',
+                    '切号后同步配置，等远端任务空闲再重启 Codex。',
                   )}
                 </em>
               </span>
@@ -411,6 +414,33 @@ export function CodexSshServersPanel({ embedded = false }: CodexSshServersPanelP
                   checked={form.syncOnSwitch}
                   onChange={(event) =>
                     setForm({ ...form, syncOnSwitch: event.target.checked })
+                  }
+                />
+                <span className="codex-ssh-panel__switch-slider" />
+              </span>
+            </label>
+
+            <label className="codex-ssh-panel__switch-card">
+              <span className="codex-ssh-panel__switch-copy">
+                <strong>
+                  {t(
+                    'codex.ssh.builtinOpenaiRelay',
+                    '兼容旧会话（内置 openai 中转）',
+                  )}
+                </strong>
+                <em>
+                  {t(
+                    'codex.ssh.builtinOpenaiRelayHint',
+                    '同步第三方 API Key 时保留内置 openai 供应商并把请求指向中转地址，旧会话不再 401；切回 ChatGPT 会自动清除。',
+                  )}
+                </em>
+              </span>
+              <span className="codex-ssh-panel__switch">
+                <input
+                  type="checkbox"
+                  checked={form.builtinOpenaiRelay}
+                  onChange={(event) =>
+                    setForm({ ...form, builtinOpenaiRelay: event.target.checked })
                   }
                 />
                 <span className="codex-ssh-panel__switch-slider" />
@@ -476,6 +506,7 @@ export function CodexSshServersPanel({ embedded = false }: CodexSshServersPanelP
             {servers.map((server) => {
               const isSelected = selectedServerIds.includes(server.id);
               const sync = server.last_sync;
+              const restartFor = restartableUpload(sync);
               const busy = busyServerId === server.id;
               return (
                 <article
@@ -519,7 +550,7 @@ export function CodexSshServersPanel({ embedded = false }: CodexSshServersPanelP
 
                     <div
                       className={`codex-ssh-panel__sync-status${
-                        sync && sshSyncSucceeded(sync) ? ' is-ok' : sync ? ' is-fail' : ''
+                        sync ? sshSyncClass(sync) : ''
                       }`}
                     >
                       {sync
@@ -568,6 +599,16 @@ export function CodexSshServersPanel({ embedded = false }: CodexSshServersPanelP
                       <KeyRound size={14} />
                       <span>{t('codex.ssh.syncNow', '同步')}</span>
                     </button>
+                    {restartFor && (
+                      <button
+                        className="btn btn-danger codex-ssh-panel__restart"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleSync(server.id, restartFor)}
+                      >
+                        {t('codex.ssh.interruptRestart')}
+                      </button>
+                    )}
                     <button
                       className="btn btn-secondary icon-only"
                       type="button"
@@ -597,7 +638,7 @@ export function CodexSshServersPanel({ embedded = false }: CodexSshServersPanelP
       {lastSyncResult && selectedServerIds.includes(lastSyncResult.server_id) && (
         <div
           className={`codex-ssh-panel__footer${
-            sshSyncSucceeded(lastSyncResult) ? ' is-ok' : ' is-fail'
+            sshSyncClass(lastSyncResult)
           }`}
         >
           {sshSyncSucceeded(lastSyncResult)

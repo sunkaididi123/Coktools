@@ -8,6 +8,8 @@ import type { UsePlatformAccountGroupsReturn } from '../hooks/usePlatformAccount
 export interface AccountSelectionToolbarProps {
   selectedCount: number;
   allSelected: boolean;
+  /** Whether any account covered by onToggleSelectAll is selected. */
+  hasSelectedInScope: boolean;
   disabled?: boolean;
   onToggleSelectAll: () => void;
   onClearSelection: () => void;
@@ -26,6 +28,7 @@ export interface AccountSelectionToolbarProps {
 export function AccountSelectionToolbar({
   selectedCount,
   allSelected,
+  hasSelectedInScope,
   disabled = false,
   onToggleSelectAll,
   onClearSelection,
@@ -38,6 +41,7 @@ export function AccountSelectionToolbar({
 }: AccountSelectionToolbarProps) {
   const { t } = useTranslation();
   const hasSelection = selectedCount > 0;
+  const partiallySelected = !disabled && !allSelected && hasSelectedInScope;
 
   const middleContent = children ?? (grouping ? (
     <PlatformGroupTabs
@@ -45,6 +49,7 @@ export function AccountSelectionToolbar({
       activeGroupId={grouping.activeGroupId}
       onSelectGroup={grouping.setActiveGroupId}
       onOpenManage={() => grouping.setShowManageModal(true)}
+      onReorderGroups={grouping.handleReorderGroups}
       accounts={accounts || []}
     />
   ) : null);
@@ -86,6 +91,9 @@ export function AccountSelectionToolbar({
           <label className="codex-overview-select-all">
             <input
               type="checkbox"
+              ref={(input) => {
+                if (input) input.indeterminate = partiallySelected;
+              }}
               checked={allSelected}
               disabled={disabled}
               onChange={onToggleSelectAll}

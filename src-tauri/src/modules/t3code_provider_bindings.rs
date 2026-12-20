@@ -29,17 +29,23 @@ use crate::modules::{
 #[path = "t3code_provider_live.rs"]
 pub(super) mod live;
 #[path = "t3code_provider_extensions.rs"]
-pub(super) mod extensions;
+pub(crate) mod extensions;
 #[path = "t3code_antigravity_identity.rs"]
 pub(super) mod antigravity_identity;
 #[path = "t3code_antigravity_proxy_env.rs"]
 mod antigravity_proxy_env;
+#[path = "t3code_codex_proxy.rs"]
+mod codex_proxy;
+pub(crate) use codex_proxy::schedule as schedule_codex_proxy_sync;
 #[path = "t3code_antigravity_proxy.rs"]
 mod antigravity_proxy;
 pub(crate) use antigravity_proxy::sync_account as sync_antigravity_account_proxy;
 pub(crate) use antigravity_proxy::sync_binding_or_rollback as finish_antigravity_proxy_binding;
 #[path = "t3code_provider_account_management.rs"]
 mod management;
+#[path = "t3code_provider_accounts.rs"]
+mod provider_accounts;
+use provider_accounts::{Candidates, FocusedAccounts};
 #[path = "t3code_provider_launch_paths.rs"]
 pub(crate) mod launch_paths;
 
@@ -47,9 +53,9 @@ pub use management::{promote_provider_account, remove_provider_instance};
 pub(crate) use management::resume_pending_defaults;
 
 const BINDINGS_META_FILE: &str = "t3code_cockpit_bindings.json";
-const ANTIGRAVITY_OAUTH_CLIENT_ID: &str =
+pub(crate) const ANTIGRAVITY_OAUTH_CLIENT_ID: &str =
     "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
-const ANTIGRAVITY_OAUTH_CLIENT_SECRET: &str = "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";
+pub(crate) const ANTIGRAVITY_OAUTH_CLIENT_SECRET: &str = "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";
 
 pub const DRIVER_CODEX: &str = "codex";
 pub const DRIVER_ANTIGRAVITY: &str = "antigravity";
@@ -280,6 +286,7 @@ fn parse_provider_cache_value(
     Some(T3CodeProviderRuntimeView {
         instance_id: instance_id.to_owned(),
         installed: value.get("installed").and_then(Value::as_bool),
+        version: value.get("version").and_then(Value::as_str).map(str::to_owned),
         account_email,
         workspace_id,
         auth_status,
@@ -437,6 +444,23 @@ fn bindings_meta_path(state_dir: &Path) -> PathBuf {
     state_dir.join(BINDINGS_META_FILE)
 }
 
+pub(super) fn stored_account_bindings(platform: &str) -> Result<HashSet<String>, String> {
+    let mut ids = HashSet::new();
+    let defaults = t3code_account::default_state_dir()?;
+    let instances = t3code_instance::load_instance_store()?;
+    for dir in std::iter::once(defaults).chain(instances.instances.iter()
+        .map(|instance| t3code_account::state_dir_for_instance_root(Path::new(&instance.user_data_dir)))) {
+        let bytes = match fs::read(bindings_meta_path(&dir)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.to_string()),
+        };
+        let bindings: PersistedBindingsMap = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        ids.extend(bindings.into_values().filter(|b| !b.unlinked && b.driver == platform).map(|b| b.account_id));
+    }
+    Ok(ids)
+}
+
 fn load_persisted_bindings(state_dir: &Path) -> PersistedBindingsMap {
     let path = bindings_meta_path(state_dir);
     fs::read_to_string(path)
@@ -449,6 +473,10 @@ fn save_persisted_bindings(
     state_dir: &Path,
     bindings: &PersistedBindingsMap,
 ) -> Result<(), String> {
+    let _binding = super::provider_identity::binding_writes(
+        &crate::modules::account::get_data_dir()?,
+        bindings.values().filter(|item| !item.unlinked).map(|item| item.driver.as_str()),
+    )?;
     fs::create_dir_all(state_dir)
         .map_err(|error| format!("创建 T3 Code 状态目录失败: {}", error))?;
     let content = serde_json::to_string_pretty(bindings)
@@ -642,11 +670,9 @@ fn codex_switch_eligibility(account: &crate::models::codex::CodexAccount) -> Cod
     }
 }
 
-fn build_codex_bindable_accounts(
-    all_codex: Vec<crate::models::codex::CodexAccount>,
-) -> (Vec<T3CodeBindableAccountView>, HashSet<String>, usize) {
+fn codex_api_service_account() -> T3CodeBindableAccountView {
     let api_service_id = codex_instance::CODEX_API_SERVICE_BIND_ACCOUNT_ID;
-    let mut items = vec![T3CodeBindableAccountView {
+    T3CodeBindableAccountView {
         id: api_service_id.to_owned(),
         driver: DRIVER_CODEX.to_string(),
         email: "Cockpit Codex API Service".to_string(),
@@ -655,6 +681,7 @@ fn build_codex_bindable_accounts(
         region: None,
         plan_badge_kind: None,
         auth_mode: "api_service".to_string(),
+        auth_expired: false,
         is_api_service: true,
         workspace_id: None,
         quota_updated_at: None,
@@ -665,9 +692,119 @@ fn build_codex_bindable_accounts(
         secondary_percent: None,
         speed_tok_per_sec: None,
         cache_hit_percent: None,
-    }];
+    }
+}
 
-    let mut switchable = HashSet::from([api_service_id.to_owned()]);
+fn build_codex_bindable_account(
+    acc: crate::models::codex::CodexAccount,
+) -> Option<T3CodeBindableAccountView> {
+    if acc.is_agent_identity_auth() || acc.is_web_session_auth() {
+        return None;
+    }
+    let mut windows = Vec::new();
+    let mut primary = None;
+    let mut secondary = None;
+    if let Some(quota) = &acc.quota {
+        for (id, present, minutes, remaining, reset) in [
+            (
+                "5h",
+                quota.hourly_window_present,
+                quota.hourly_window_minutes,
+                quota.hourly_percentage,
+                quota.hourly_reset_time,
+            ),
+            (
+                "weekly",
+                quota.weekly_window_present,
+                quota.weekly_window_minutes,
+                quota.weekly_percentage,
+                quota.weekly_reset_time,
+            ),
+        ] {
+            if present == Some(false) || (acc.is_api_key_auth() && present != Some(true)) {
+                continue;
+            }
+            let remaining = remaining.clamp(0, 100);
+            let label = match minutes.filter(|minutes| *minutes > 0) {
+                Some(minutes) if minutes % 1440 == 0 => format!("{}d", minutes / 1440),
+                Some(minutes) if minutes % 60 == 0 => format!("{}h", minutes / 60),
+                Some(minutes) => format!("{}m", minutes),
+                None => id.to_owned(),
+            };
+            if id == "5h" {
+                primary = Some(remaining);
+            } else {
+                secondary = Some(remaining);
+            }
+            windows.push(T3CodeQuotaWindowView {
+                id: id.to_owned(),
+                label,
+                remaining: T3CodeQuotaRemaining::Percent {
+                    remaining_percent: remaining,
+                },
+                reset_time: format_unix_reset_iso(reset),
+            });
+        }
+    }
+    // Keep the source tier intact for the shared badge renderer, including unknown tiers.
+    let (plan_badge, plan_badge_kind) = match codex_account::acp_source(&acc) {
+        Some((platform, _)) => (
+            acc.plan_type
+                .clone()
+                .unwrap_or_else(|| "UNKNOWN".to_owned()),
+            Some(platform.slug().to_owned()),
+        ),
+        _ => (
+            acc.plan_type
+                .clone()
+                .or_else(|| acc.auth_file_plan_type.clone())
+                .unwrap_or_else(|| {
+                    if acc.is_api_key_auth() {
+                        "API_KEY"
+                    } else {
+                        "UNKNOWN"
+                    }
+                    .to_owned()
+                }),
+            codex_switch_badge_kind(&acc),
+        ),
+    };
+    Some(T3CodeBindableAccountView {
+        id: acc.id.clone(),
+        driver: DRIVER_CODEX.to_string(),
+        email: acc.email.clone(),
+        display_name: acc
+            .account_name
+            .clone()
+            .or_else(|| acc.api_provider_name.clone()),
+        plan_badge,
+        region: None,
+        plan_badge_kind,
+        auth_mode: if acc.is_api_key_auth() {
+            "apikey".to_string()
+        } else {
+            "oauth".to_string()
+        },
+        auth_expired: false,
+        is_api_service: false,
+        workspace_id: acc.account_id.clone(),
+        quota_updated_at: normalize_quota_timestamp(acc.usage_updated_at),
+        windows,
+        quota_summary_groups: None,
+        provider_quota: codex_provider_pool_quota::project(&acc, Utc::now().timestamp(), false),
+        primary_percent: primary,
+        secondary_percent: secondary,
+        speed_tok_per_sec: None,
+        cache_hit_percent: None,
+    })
+}
+
+pub(crate) fn build_codex_bindable_accounts(
+    all_codex: Vec<crate::models::codex::CodexAccount>,
+) -> (Vec<T3CodeBindableAccountView>, HashSet<String>, usize) {
+    let service = codex_api_service_account();
+    let mut items = vec![service.clone()];
+    let mut switchable = HashSet::from([service.id.clone()]);
     let mut unverified = 0;
     // 2. 各 Codex 账号
     for acc in all_codex {
@@ -675,238 +812,181 @@ fn build_codex_bindable_accounts(
             continue;
         }
         match codex_switch_eligibility(&acc) {
-            CodexSwitchEligibility::Eligible => { switchable.insert(acc.id.clone()); }
+            CodexSwitchEligibility::Eligible => {
+                switchable.insert(acc.id.clone());
+            }
             CodexSwitchEligibility::Unverified => unverified += 1,
             CodexSwitchEligibility::Unsupported => {}
         }
-        let mut windows = Vec::new();
-        let mut primary = None;
-        let mut secondary = None;
-        if let Some(quota) = &acc.quota {
-            for (id, present, minutes, remaining, reset) in [
-                (
-                    "5h",
-                    quota.hourly_window_present,
-                    quota.hourly_window_minutes,
-                    quota.hourly_percentage,
-                    quota.hourly_reset_time,
-                ),
-                (
-                    "weekly",
-                    quota.weekly_window_present,
-                    quota.weekly_window_minutes,
-                    quota.weekly_percentage,
-                    quota.weekly_reset_time,
-                ),
-            ] {
-                if present == Some(false) || (acc.is_api_key_auth() && present != Some(true)) {
-                    continue;
-                }
-                let remaining = remaining.clamp(0, 100);
-                let label = match minutes.filter(|minutes| *minutes > 0) {
-                    Some(minutes) if minutes % 1440 == 0 => format!("{}d", minutes / 1440),
-                    Some(minutes) if minutes % 60 == 0 => format!("{}h", minutes / 60),
-                    Some(minutes) => format!("{}m", minutes),
-                    None => id.to_owned(),
-                };
-                if id == "5h" {
-                    primary = Some(remaining);
-                } else {
-                    secondary = Some(remaining);
-                }
-                windows.push(T3CodeQuotaWindowView {
-                    id: id.to_owned(),
-                    label,
-                    remaining: T3CodeQuotaRemaining::Percent { remaining_percent: remaining },
-                    reset_time: format_unix_reset_iso(reset),
-                });
-            }
+        if let Some(view) = build_codex_bindable_account(acc) {
+            items.push(view);
         }
-        let plan_badge = acc
-            .plan_type
-            .clone()
-            .or_else(|| acc.auth_file_plan_type.clone())
-            .unwrap_or_else(|| {
-                if acc.is_api_key_auth() {
-                    "API_KEY".to_string()
-                } else {
-                    "UNKNOWN".to_string()
-                }
-            });
-        items.push(T3CodeBindableAccountView {
-            id: acc.id.clone(),
-            driver: DRIVER_CODEX.to_string(),
-            email: acc.email.clone(),
-            display_name: acc
-                .account_name
-                .clone()
-                .or_else(|| acc.api_provider_name.clone()),
-            plan_badge,
-            region: None,
-            plan_badge_kind: codex_switch_badge_kind(&acc),
-            auth_mode: if acc.is_api_key_auth() {
-                "apikey".to_string()
-            } else {
-                "oauth".to_string()
-            },
-            is_api_service: false,
-            workspace_id: acc.account_id.clone(),
-            quota_updated_at: normalize_quota_timestamp(acc.usage_updated_at),
-            windows,
-            quota_summary_groups: None,
-            provider_quota: codex_provider_pool_quota::project(&acc, Utc::now().timestamp(), false),
-            primary_percent: primary,
-            secondary_percent: secondary,
-            speed_tok_per_sec: None,
-            cache_hit_percent: None,
-        });
     }
     (items, switchable, unverified)
 }
 
-fn build_antigravity_bindable_accounts() -> Vec<T3CodeBindableAccountView> {
-    let accounts = account::list_accounts().unwrap_or_default();
-    let mut items = Vec::with_capacity(accounts.len());
-    for acc in accounts {
-        if acc.pending_oauth || acc.token.refresh_token.trim().is_empty() {
-            continue;
-        }
-        let mut windows = Vec::new();
-        let mut primary = None;
-        let mut secondary = None;
-        let mut plan_badge = "UNKNOWN".to_string();
-        if let Some(quota) = &acc.quota {
-            if let Some(tier) = quota
-                .subscription_tier
-                .as_deref()
-                .or(quota.tier_id.as_deref())
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-            {
-                plan_badge = tier.to_string();
-            }
-            for (idx, model) in quota.models.iter().enumerate() {
-                let pct = model.percentage.clamp(0, 100);
-                if idx == 0 {
-                    primary = Some(pct);
-                } else if idx == 1 {
-                    secondary = Some(pct);
-                }
-                windows.push(T3CodeQuotaWindowView {
-                    id: model.name.clone(),
-                    label: model
-                        .display_name
-                        .clone()
-                        .unwrap_or_else(|| model.name.clone()),
-                    remaining: T3CodeQuotaRemaining::Percent { remaining_percent: pct },
-                    reset_time: (!model.reset_time.trim().is_empty())
-                        .then(|| model.reset_time.clone()),
-                });
-            }
-        }
-        items.push(T3CodeBindableAccountView {
-            id: acc.id.clone(),
-            driver: DRIVER_ANTIGRAVITY.to_string(),
-            email: acc.email.clone(),
-            display_name: acc.name.clone(),
-            plan_badge,
-            region: None,
-            plan_badge_kind: None,
-            auth_mode: "oauth".to_string(),
-            is_api_service: false,
-            workspace_id: None,
-            quota_updated_at: normalize_quota_timestamp(
-                acc.usage_updated_at.or_else(|| acc.quota.as_ref().map(|quota| quota.last_updated)),
-            ),
-            windows,
-            quota_summary_groups: acc
-                .quota
-                .as_ref()
-                .filter(|quota| !quota.quota_summary_stale)
-                .and_then(|quota| quota.quota_summary_groups.clone()),
-            provider_quota: None,
-            primary_percent: primary,
-            secondary_percent: secondary,
-            speed_tok_per_sec: None,
-            cache_hit_percent: None,
-        });
-    }
-    items
+pub(crate) fn antigravity_plan(quota: Option<&crate::models::quota::QuotaData>) -> Option<&str> {
+    let quota = quota?;
+    quota.subscription_tier.as_deref().map(str::trim).filter(|tier| !tier.is_empty())
+        .or_else(|| quota.tier_id.as_deref().map(str::trim).filter(|tier| !tier.is_empty()))
 }
 
-fn build_claude_bindable_accounts() -> Vec<T3CodeBindableAccountView> {
-    let accounts = claude_account::list_accounts();
-    let mut items = Vec::with_capacity(accounts.len());
-    for acc in accounts {
-        if matches!(
-            acc.auth_mode,
-            crate::models::claude::ClaudeAuthMode::DesktopOAuth
-                | crate::models::claude::ClaudeAuthMode::DesktopGateway
-        ) {
-            continue;
+pub(crate) fn antigravity_quota_windows(
+    quota: Option<&crate::models::quota::QuotaData>,
+) -> Vec<T3CodeQuotaWindowView> {
+    quota.into_iter().flat_map(|quota| &quota.models).map(|model| {
+        T3CodeQuotaWindowView {
+            id: model.name.clone(),
+            label: model.display_name.clone().unwrap_or_else(|| model.name.clone()),
+            remaining: T3CodeQuotaRemaining::Percent { remaining_percent: model.percentage.clamp(0, 100) },
+            reset_time: (!model.reset_time.trim().is_empty()).then(|| model.reset_time.clone()),
         }
-        let mut windows = Vec::new();
-        let mut primary = None;
-        let mut secondary = None;
-        if let Some(quota) = &acc.quota {
-            let h = (100 - quota.five_hour_percentage.clamp(0, 100)).clamp(0, 100);
-            let w = (100 - quota.seven_day_percentage.clamp(0, 100)).clamp(0, 100);
-            primary = Some(h);
-            secondary = Some(w);
-            windows.push(T3CodeQuotaWindowView {
-                id: "5h".to_string(),
-                label: "5h".to_string(),
-                remaining: T3CodeQuotaRemaining::Percent { remaining_percent: h },
-                reset_time: format_unix_reset_iso(quota.five_hour_reset_time),
-            });
-            windows.push(T3CodeQuotaWindowView {
-                id: "7d".to_string(),
-                label: "7d".to_string(),
-                remaining: T3CodeQuotaRemaining::Percent { remaining_percent: w },
-                reset_time: format_unix_reset_iso(quota.seven_day_reset_time),
-            });
-            if let Some(used) = quota.seven_day_sonnet_percentage {
-                windows.push(T3CodeQuotaWindowView {
-                    id: "sonnet-weekly".to_string(),
-                    label: "Sonnet · 7d".to_string(),
-                    remaining: T3CodeQuotaRemaining::Percent { remaining_percent: 100 - used.clamp(0, 100) },
-                    reset_time: format_unix_reset_iso(quota.seven_day_sonnet_reset_time),
-                });
-            }
-        }
-        let plan_badge = acc
-            .plan_type
-            .clone()
-            .unwrap_or_else(|| match acc.auth_mode {
-                crate::models::claude::ClaudeAuthMode::ApiKey => "API_KEY".to_string(),
-                crate::models::claude::ClaudeAuthMode::DesktopGateway => "GATEWAY".to_string(),
-                _ => "UNKNOWN".to_string(),
-            });
-        items.push(T3CodeBindableAccountView {
-            id: acc.id.clone(),
-            driver: DRIVER_CLAUDE.to_string(),
-            email: acc.email.clone(),
-            display_name: acc
-                .organization_name
-                .clone()
-                .or_else(|| acc.api_provider_name.clone()),
-            plan_badge,
-            region: None,
-            plan_badge_kind: None,
-            auth_mode: format!("{:?}", acc.auth_mode).to_ascii_lowercase(),
-            is_api_service: false,
-            workspace_id: None,
-            quota_updated_at: normalize_quota_timestamp(acc.usage_updated_at),
-            windows,
-            quota_summary_groups: None,
-            provider_quota: None,
-            primary_percent: primary,
-            secondary_percent: secondary,
-            speed_tok_per_sec: None,
-            cache_hit_percent: None,
-        });
+    }).collect()
+}
+
+pub(crate) fn build_antigravity_bindable_accounts() -> Vec<T3CodeBindableAccountView> {
+    account::list_accounts()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(build_antigravity_bindable_account)
+        .collect()
+}
+
+fn build_antigravity_bindable_account(
+    acc: crate::models::account::Account,
+) -> Option<T3CodeBindableAccountView> {
+    if acc.pending_oauth || acc.token.refresh_token.trim().is_empty() {
+        return None;
     }
-    items
+    let windows = antigravity_quota_windows(acc.quota.as_ref());
+    let percentages = acc
+        .quota
+        .as_ref()
+        .map(|quota| quota.models.as_slice())
+        .unwrap_or_default();
+    let primary = percentages
+        .first()
+        .map(|model| model.percentage.clamp(0, 100));
+    let secondary = percentages
+        .get(1)
+        .map(|model| model.percentage.clamp(0, 100));
+    let plan_badge = antigravity_plan(acc.quota.as_ref())
+        .unwrap_or("UNKNOWN")
+        .to_owned();
+    Some(T3CodeBindableAccountView {
+        id: acc.id.clone(),
+        driver: DRIVER_ANTIGRAVITY.to_string(),
+        email: acc.email.clone(),
+        display_name: acc.name.clone(),
+        plan_badge,
+        region: None,
+        plan_badge_kind: None,
+        auth_mode: "oauth".to_string(),
+        auth_expired: false,
+        is_api_service: false,
+        workspace_id: None,
+        quota_updated_at: normalize_quota_timestamp(
+            acc.usage_updated_at
+                .or_else(|| acc.quota.as_ref().map(|quota| quota.last_updated)),
+        ),
+        windows,
+        quota_summary_groups: acc
+            .quota
+            .as_ref()
+            .filter(|quota| !quota.quota_summary_stale)
+            .and_then(|quota| quota.quota_summary_groups.clone()),
+        provider_quota: None,
+        primary_percent: primary,
+        secondary_percent: secondary,
+        speed_tok_per_sec: None,
+        cache_hit_percent: None,
+    })
+}
+
+pub(crate) fn build_claude_bindable_accounts() -> Vec<T3CodeBindableAccountView> {
+    claude_account::list_accounts()
+        .into_iter()
+        .filter_map(build_claude_bindable_account)
+        .collect()
+}
+
+fn build_claude_bindable_account(
+    acc: crate::models::claude::ClaudeAccount,
+) -> Option<T3CodeBindableAccountView> {
+    if matches!(
+        acc.auth_mode,
+        crate::models::claude::ClaudeAuthMode::DesktopOAuth
+            | crate::models::claude::ClaudeAuthMode::DesktopGateway
+    ) {
+        return None;
+    }
+    let mut windows = Vec::new();
+    let mut primary = None;
+    let mut secondary = None;
+    if let Some(quota) = &acc.quota {
+        let h = (100 - quota.five_hour_percentage.clamp(0, 100)).clamp(0, 100);
+        let w = (100 - quota.seven_day_percentage.clamp(0, 100)).clamp(0, 100);
+        primary = Some(h);
+        secondary = Some(w);
+        windows.push(T3CodeQuotaWindowView {
+            id: "5h".to_string(),
+            label: "5h".to_string(),
+            remaining: T3CodeQuotaRemaining::Percent {
+                remaining_percent: h,
+            },
+            reset_time: format_unix_reset_iso(quota.five_hour_reset_time),
+        });
+        windows.push(T3CodeQuotaWindowView {
+            id: "7d".to_string(),
+            label: "7d".to_string(),
+            remaining: T3CodeQuotaRemaining::Percent {
+                remaining_percent: w,
+            },
+            reset_time: format_unix_reset_iso(quota.seven_day_reset_time),
+        });
+        if let Some(used) = quota.seven_day_sonnet_percentage {
+            windows.push(T3CodeQuotaWindowView {
+                id: "sonnet-weekly".to_string(),
+                label: "Sonnet · 7d".to_string(),
+                remaining: T3CodeQuotaRemaining::Percent {
+                    remaining_percent: 100 - used.clamp(0, 100),
+                },
+                reset_time: format_unix_reset_iso(quota.seven_day_sonnet_reset_time),
+            });
+        }
+    }
+    let plan_badge = acc
+        .plan_type
+        .clone()
+        .unwrap_or_else(|| match acc.auth_mode {
+            crate::models::claude::ClaudeAuthMode::ApiKey => "API_KEY".to_string(),
+            crate::models::claude::ClaudeAuthMode::DesktopGateway => "GATEWAY".to_string(),
+            _ => "UNKNOWN".to_string(),
+        });
+    Some(T3CodeBindableAccountView {
+        id: acc.id.clone(),
+        driver: DRIVER_CLAUDE.to_string(),
+        email: acc.email.clone(),
+        display_name: acc
+            .organization_name
+            .clone()
+            .or_else(|| acc.api_provider_name.clone()),
+        plan_badge,
+        region: None,
+        plan_badge_kind: None,
+        auth_mode: format!("{:?}", acc.auth_mode).to_ascii_lowercase(),
+        auth_expired: false,
+        is_api_service: false,
+        workspace_id: None,
+        quota_updated_at: normalize_quota_timestamp(acc.usage_updated_at),
+        windows,
+        quota_summary_groups: None,
+        provider_quota: None,
+        primary_percent: primary,
+        secondary_percent: secondary,
+        speed_tok_per_sec: None,
+        cache_hit_percent: None,
+    })
 }
 
 fn read_antigravity_binding_email(state_dir: &Path, instance_id: &str) -> Option<String> {
@@ -932,12 +1012,12 @@ fn detect_bound_account_from_disk(
     antigravity_email: Option<&str>,
     config_obj: Option<&Map<String, Value>>,
     persisted: &PersistedBindingsMap,
-    candidates: &[T3CodeBindableAccountView],
+    candidates: &mut Candidates<'_>,
 ) -> (Option<T3CodeBindableAccountView>, Option<String>) {
     let saved = persisted
         .get(instance_id)
         .filter(|saved| saved.driver == driver)
-        .and_then(|saved| candidates.iter().find(|item| item.id == saved.account_id));
+        .and_then(|saved| candidates.by_id(&saved.account_id));
 
     let config_path = |key| {
         config_obj?
@@ -958,12 +1038,10 @@ fn detect_bound_account_from_disk(
             let Some(email) = antigravity_email else {
                 return (None, None);
             };
-            let matches =
-                |item: &&T3CodeBindableAccountView| item.email.eq_ignore_ascii_case(email);
+            let matches = |item: &T3CodeBindableAccountView| item.email.eq_ignore_ascii_case(email);
             let account = saved
                 .filter(matches)
-                .cloned()
-                .or_else(|| unique_account(candidates.iter().filter(matches).cloned()));
+                .or_else(|| candidates.matching_email(email, matches));
             (account, Some(email.to_owned()))
         }
         DRIVER_CODEX => {
@@ -975,7 +1053,7 @@ fn detect_bound_account_from_disk(
                     .and_then(|c| c.get("shadowHomePath"))
                     .and_then(Value::as_str),
             );
-            detect_codex_binding(&dir, saved, candidates)
+            detect_codex_binding(&dir, saved.as_ref(), candidates)
         }
         DRIVER_CLAUDE => {
             let Some(dir) = config_path("homePath")
@@ -983,7 +1061,7 @@ fn detect_bound_account_from_disk(
             else {
                 return (None, None);
             };
-            detect_claude_binding(&dir, saved, candidates)
+            detect_claude_binding(&dir, saved.as_ref(), candidates)
         }
         _ => (None, None),
     }
@@ -992,13 +1070,13 @@ fn detect_bound_account_from_disk(
 fn detect_codex_binding(
     dir: &Path,
     saved: Option<&T3CodeBindableAccountView>,
-    candidates: &[T3CodeBindableAccountView],
+    candidates: &mut Candidates<'_>,
 ) -> (Option<T3CodeBindableAccountView>, Option<String>) {
     let managed_service = fs::read_to_string(dir.join("config.toml"))
         .is_ok_and(|config| codex_local_access::is_cockpit_managed_local_access_config(&config));
     if managed_service {
         return (
-            candidates.iter().find(|item| item.is_api_service).cloned(),
+            candidates.by_id(codex_instance::CODEX_API_SERVICE_BIND_ACCOUNT_ID),
             None,
         );
     }
@@ -1036,7 +1114,7 @@ fn detect_codex_binding(
     let Some(identity) = auth.and_then(codex_account::codex_auth_file_oauth_identity) else {
         return (None, None);
     };
-    let matches = |item: &&T3CodeBindableAccountView| {
+    let matches = |item: &T3CodeBindableAccountView| {
         item.auth_mode == "oauth"
             && item.email.eq_ignore_ascii_case(&identity.email)
             && match (&item.workspace_id, &identity.account_id) {
@@ -1046,16 +1124,16 @@ fn detect_codex_binding(
             }
     };
     let account = saved
-        .filter(matches)
+        .filter(|account| matches(account))
         .cloned()
-        .or_else(|| unique_account(candidates.iter().filter(matches).cloned()));
+        .or_else(|| candidates.matching_email(&identity.email, matches));
     (account, Some(identity.email))
 }
 
 fn detect_claude_binding(
     dir: &Path,
     saved: Option<&T3CodeBindableAccountView>,
-    candidates: &[T3CodeBindableAccountView],
+    candidates: &mut Candidates<'_>,
 ) -> (Option<T3CodeBindableAccountView>, Option<String>) {
     let settings = fs::read_to_string(dir.join("settings.json"))
         .ok()
@@ -1101,17 +1179,17 @@ fn detect_claude_binding(
     else {
         return (None, None);
     };
-    let matches = |item: &&T3CodeBindableAccountView| {
+    let matches = |item: &T3CodeBindableAccountView| {
         item.auth_mode == "oauth" && item.email.eq_ignore_ascii_case(email)
     };
     let account = saved
-        .filter(matches)
+        .filter(|account| matches(account))
         .cloned()
-        .or_else(|| unique_account(candidates.iter().filter(matches).cloned()));
+        .or_else(|| candidates.matching_email(email, matches));
     (account, Some(email.to_owned()))
 }
 
-pub(super) async fn refresh_bound_account_quota(
+pub(crate) async fn refresh_bound_account_quota(
     driver: &str,
     account_id: &str,
 ) -> Result<(), String> {
@@ -1138,17 +1216,17 @@ pub(super) async fn refresh_bound_account_quota(
     }
 }
 
-fn uniquely_matched_runtime_account<'a>(
+fn uniquely_matched_runtime_account(
     driver: &str,
     runtime: Option<&T3CodeProviderRuntimeView>,
-    candidates: &'a [T3CodeBindableAccountView],
-) -> Option<&'a T3CodeBindableAccountView> {
+    candidates: &mut Candidates<'_>,
+) -> Option<T3CodeBindableAccountView> {
     let runtime = runtime?;
     let email = runtime.account_email.as_deref()?.trim();
     if email.is_empty() {
         return None;
     }
-    let mut matches = candidates.iter().filter(|account| {
+    candidates.matching_email(email, |account| {
         account.driver == driver
             && !account.is_api_service
             && !(driver == DRIVER_CLAUDE && account.auth_mode == "apikey")
@@ -1157,18 +1235,61 @@ fn uniquely_matched_runtime_account<'a>(
                 (Some(runtime), Some(saved)) => runtime == saved,
                 _ => true,
             }
-    });
-    let account = matches.next()?;
-    matches.next().is_none().then_some(account)
+    })
 }
 
 pub fn get_provider_workspace(
     t3_instance_id: Option<&str>,
 ) -> Result<T3CodeProviderWorkspaceView, String> {
     let (resolved_t3_id, state_dir) = resolve_state_dir_for_t3_instance(t3_instance_id)?;
+    let t3_running = resolve_t3_running_for_instance(&resolved_t3_id);
+    build_provider_workspace(resolved_t3_id, state_dir, t3_running, false)
+}
+
+/// The injection loop already verified the running CDP target or live provider
+/// RPC at this state directory. No additional process discovery is needed.
+pub(super) fn read_injection_workspace(
+    instance_id: &str,
+    state_dir: &Path,
+) -> Result<InjectionProviderWorkspace, String> {
+    let view =
+        build_provider_workspace(instance_id.to_owned(), state_dir.to_path_buf(), true, true)?;
+    let eligible_for_auto_quota = view
+        .codex_accounts
+        .into_iter()
+        .chain(view.antigravity_accounts)
+        .chain(view.claude_accounts)
+        .chain(view.extra_accounts.into_values().flatten())
+        .filter(|account| !account.is_api_service && account.auth_mode != "apikey")
+        .map(|account| (account.driver, account.id))
+        .collect();
+    Ok(InjectionProviderWorkspace {
+        provider_instances: view.provider_instances,
+        eligible_for_auto_quota,
+    })
+}
+
+pub(super) struct InjectionProviderWorkspace {
+    pub(super) provider_instances: Vec<T3CodeProviderInstanceView>,
+    eligible_for_auto_quota: HashSet<(String, String)>,
+}
+
+impl InjectionProviderWorkspace {
+    pub(super) fn can_auto_refresh_quota(&self, driver: &str, account_id: &str) -> bool {
+        self.eligible_for_auto_quota
+            .iter()
+            .any(|(platform, id)| platform == driver && id == account_id)
+    }
+}
+
+fn build_provider_workspace(
+    resolved_t3_id: String,
+    state_dir: PathBuf,
+    t3_running: bool,
+    focused: bool,
+) -> Result<T3CodeProviderWorkspaceView, String> {
     let settings = read_t3_settings_json(&state_dir)?;
     let runtime_status = t3code_app_injection::observed_provider_status(&resolved_t3_id);
-    let t3_running = resolve_t3_running_for_instance(&resolved_t3_id);
     let t3_started_at = t3_running
         .then(|| fs::read(state_dir.join("server-runtime.json")).ok())
         .flatten()
@@ -1177,17 +1298,26 @@ pub fn get_provider_workspace(
     let injection_connected = t3code_app_injection::has_active_connection(&resolved_t3_id);
     let persisted = load_persisted_bindings(&state_dir);
 
-    let (mut codex_accounts, codex_switchable, codex_unverified_count) =
-        build_codex_bindable_accounts(codex_account::list_accounts());
-    let antigravity_accounts = build_antigravity_bindable_accounts();
-    let claude_accounts = build_claude_bindable_accounts();
-    let extra_accounts = extensions::build_all_extra_bindable_accounts();
+    let (mut codex_accounts, mut codex_switchable, codex_unverified_count) = if focused {
+        (Vec::new(), HashSet::new(), 0)
+    } else {
+        build_codex_bindable_accounts(codex_account::list_accounts())
+    };
+    let mut antigravity_accounts = Vec::new();
+    let mut claude_accounts = Vec::new();
+    let mut extra_accounts = HashMap::new();
+    if !focused {
+        antigravity_accounts = build_antigravity_bindable_accounts();
+        claude_accounts = build_claude_bindable_accounts();
+        extra_accounts = extensions::build_all_extra_bindable_accounts();
+    }
+    let mut focused_accounts = FocusedAccounts::default();
 
+    let empty_instances = Map::new();
     let raw_instances = settings
         .get("providerInstances")
         .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+        .unwrap_or(&empty_instances);
 
     let mut ordered_ids: Vec<(String, String, bool)> = vec![
         (DRIVER_CODEX.to_string(), DRIVER_CODEX.to_string(), true),
@@ -1199,7 +1329,7 @@ pub fn get_provider_workspace(
         (DRIVER_CLAUDE.to_string(), DRIVER_CLAUDE.to_string(), true),
     ];
 
-    for (inst_id, inst_val) in &raw_instances {
+    for (inst_id, inst_val) in raw_instances {
         let Some(raw_driver) = inst_val.get("driver").and_then(Value::as_str) else {
             continue;
         };
@@ -1290,11 +1420,15 @@ pub fn get_provider_workspace(
                 .is_none_or(|mode| mode == "oauth-personal"))
         .then(|| read_antigravity_binding_email(&state_dir, &instance_id))
         .flatten();
-        let candidates = match driver.as_str() {
-            DRIVER_CODEX => codex_accounts.as_slice(),
-            DRIVER_ANTIGRAVITY => antigravity_accounts.as_slice(),
-            DRIVER_CLAUDE => claude_accounts.as_slice(),
-            _ => extra_accounts.get(&driver).map(Vec::as_slice).unwrap_or(&[]),
+        let mut candidates = if focused {
+            Candidates::Focused(&driver, &mut focused_accounts)
+        } else {
+            Candidates::All(match driver.as_str() {
+                DRIVER_CODEX => codex_accounts.as_slice(),
+                DRIVER_ANTIGRAVITY => antigravity_accounts.as_slice(),
+                DRIVER_CLAUDE => claude_accounts.as_slice(),
+                _ => extra_accounts.get(&driver).map(Vec::as_slice).unwrap_or(&[]),
+            })
         };
         let (bound, observed_email) = if is_builtin_default && !enabled
             && persisted.get(&instance_id).is_some_and(|item| item.unlinked)
@@ -1307,7 +1441,7 @@ pub fn get_provider_workspace(
                 &driver,
                 entry,
                 &persisted,
-                candidates,
+                &mut candidates,
             )
         } else {
             detect_bound_account_from_disk(
@@ -1316,7 +1450,7 @@ pub fn get_provider_workspace(
                 antigravity_email.as_deref(),
                 config_obj,
                 &persisted,
-                candidates,
+                &mut candidates,
             )
         };
 
@@ -1445,11 +1579,51 @@ pub fn get_provider_workspace(
             }
         }
 
-        let model_refresh_pending = live::model_refresh_pending(&state_dir, &instance_id);
+        let (model_refresh_pending, model_refresh_error) = if t3_running {
+            let verified_at = runtime.as_ref().filter(|status| {
+                status.source.as_deref() == Some("live")
+                    && status.availability.as_deref() == Some("available")
+                    && status.model_count > 0
+                    && !status.auth_uses_keyring
+                    && status.account_email.as_deref().zip(bound_email_final.as_deref())
+                        .is_some_and(|(observed, selected)| observed.eq_ignore_ascii_case(selected))
+            }).and_then(|status| status.checked_at.as_deref());
+            live::model_refresh_status(&resolved_t3_id, &instance_id, t3_started_at.as_deref(), verified_at)
+        } else {
+            (false, None)
+        };
         let explicit_runtime_path = raw_instances.get(&instance_id)
             .is_some_and(|entry| launch_paths::t3_explicit_runtime_path(entry, &driver));
+        let agy_cli = (driver == DRIVER_ANTIGRAVITY).then(|| {
+            use crate::models::account::{AgyCliDiagnostic, AgyProxySource};
+            let path = config_obj.and_then(|config| config.get("binaryPath"))
+                .and_then(Value::as_str).map(str::trim).filter(|path| !path.is_empty())
+                .map(str::to_owned);
+            let proxy_rows = entry.and_then(|entry| entry.get("environment")).and_then(Value::as_array);
+            let configured_proxy = proxy_rows.is_some_and(|rows| rows.iter().any(|row| {
+                row["name"].as_str().is_some_and(|name| matches!(
+                    name.to_ascii_uppercase().as_str(), "HTTP_PROXY" | "HTTPS_PROXY" | "ALL_PROXY" | "NO_PROXY"
+                ))
+            }));
+            let proxy_source = if persisted_entry.is_some_and(|binding| binding.proxy_environment.is_some()) {
+                if proxy_rows.is_some_and(|rows| rows.iter().any(|row| row["name"] == "NO_PROXY" && row["value"] == "*")) {
+                    AgyProxySource::Direct
+                } else {
+                    AgyProxySource::Account
+                }
+            } else if configured_proxy {
+                AgyProxySource::Provider
+            } else {
+                AgyProxySource::Inherited
+            };
+            AgyCliDiagnostic {
+                path,
+                version: runtime.as_ref().and_then(|status| status.version.clone()),
+                proxy_source,
+            }
+        });
         let matched_account = if bound.is_none() {
-            uniquely_matched_runtime_account(&driver, runtime.as_ref(), candidates)
+            uniquely_matched_runtime_account(&driver, runtime.as_ref(), &mut candidates)
         } else {
             None
         };
@@ -1472,15 +1646,17 @@ pub fn get_provider_workspace(
             bound_updated_at,
             binding_applied_live,
             model_refresh_pending,
+            model_refresh_error,
+            agy_cli,
             pending_default: None,
             needs_repair,
             explicit_runtime_path,
             runtime,
             quota_updated_at: bound
                 .as_ref()
-                .or(matched_account)
+                .or(matched_account.as_ref())
                 .and_then(|account| account.quota_updated_at),
-            matched_account_id: matched_account.map(|account| account.id.clone()),
+            matched_account_id: matched_account.as_ref().map(|account| account.id.clone()),
             matched_account_windows: matched_account
                 .map(|account| account.windows.clone())
                 .unwrap_or_default(),
@@ -1496,7 +1672,14 @@ pub fn get_provider_workspace(
     }
 
     management::show_pending_defaults(&state_dir, &mut provider_instances);
-    // Keep the full library for identifying existing bindings. Only offer selectable accounts.
+    if focused {
+        codex_switchable = std::mem::take(&mut focused_accounts.codex_switchable);
+        extra_accounts = focused_accounts.into_views();
+        codex_accounts = extra_accounts.remove(DRIVER_CODEX).unwrap_or_default();
+        antigravity_accounts = extra_accounts.remove(DRIVER_ANTIGRAVITY).unwrap_or_default();
+        claude_accounts = extra_accounts.remove(DRIVER_CLAUDE).unwrap_or_default();
+    }
+    // Match existing bindings against all relevant accounts, offer only selectable accounts.
     codex_accounts.retain(|account| codex_switchable.contains(&account.id));
     Ok(T3CodeProviderWorkspaceView {
         t3_instance_id: resolved_t3_id,
@@ -1521,7 +1704,7 @@ fn remove_if_symlink(path: &Path) {
 
 /// 为 T3 Code 的 Codex Provider 实例准备完全隔离 config.toml 与 auth.json 的目录，
 /// 仅共享 sessions/skills/plugins 等非凭据目录，防止默认 ~/.codex 的网关配置串号。
-fn prepare_isolated_codex_home(
+pub(crate) fn prepare_isolated_codex_home(
     shared_home: Option<&Path>,
     target_home: &Path,
 ) -> Result<(), String> {
@@ -1559,22 +1742,22 @@ fn prepare_isolated_codex_home(
 }
 
 #[cfg(unix)]
-pub(super) fn restrict_dir(path: &Path) {
+pub(crate) fn restrict_dir(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
 }
 
 #[cfg(not(unix))]
-pub(super) fn restrict_dir(_path: &Path) {}
+pub(crate) fn restrict_dir(_path: &Path) {}
 
 #[cfg(unix)]
-pub(super) fn restrict_file(path: &Path) {
+pub(crate) fn restrict_file(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
 }
 
 #[cfg(not(unix))]
-pub(super) fn restrict_file(_path: &Path) {}
+pub(crate) fn restrict_file(_path: &Path) {}
 
 pub async fn bind_provider_instance_account(
     t3_instance_id: Option<&str>,
@@ -1661,8 +1844,8 @@ pub async fn switch_provider_instance_account(
         && provider.bound_updated_at.is_some()
         && !provider.needs_repair
         && (!running || provider.binding_applied_live)
-        && (driver != DRIVER_ANTIGRAVITY || antigravity_proxy::is_current(
-            &state_dir, provider_instance_id, cockpit_account_id,
+        && (!antigravity_proxy::supports(driver) || antigravity_proxy::is_current(
+            &state_dir, provider_instance_id, driver, cockpit_account_id,
         ).await?)
     {
         return Ok(provider_switch_result(workspace, enabled, running));
@@ -1888,7 +2071,16 @@ async fn prepare_provider_binding_entry(
         .map_err(|error| error.to_string())??;
         extensions::merge_managed_environment(entry, &outcome.environment, true);
         remove_provider_status_cache(state_dir, instance_id);
-        (outcome.config_patch, outcome.binding, None)
+        let mut binding = outcome.binding;
+        let environment = if antigravity_proxy::supports(driver) {
+            let proxy = antigravity_proxy::prepare(state_dir, instance_id, driver, account_id, entry)
+                .await?;
+            binding.proxy_environment = proxy.sealed_state;
+            Some(proxy.environment)
+        } else {
+            None
+        };
+        (outcome.config_patch, binding, environment)
     } else {
         write_provider_account(
             state_dir, instance_id, driver, account_id, Some(entry), prepare_and_verify,
@@ -1923,15 +2115,15 @@ fn persist_provider_entry(
     let Some(binding) = binding else {
         return write_t3_settings_json(state_dir, &settings);
     };
-    let is_antigravity = binding.driver == DRIVER_ANTIGRAVITY;
+    let owns_proxy = antigravity_proxy::supports(&binding.driver);
     let staged = antigravity_proxy::stage_binding(state_dir, instance_id, &original, binding)?;
-    let mut bindings = if is_antigravity { antigravity_proxy::checked_bindings(state_dir)? }
+    let mut bindings = if owns_proxy { antigravity_proxy::checked_bindings(state_dir)? }
         else { load_persisted_bindings(state_dir) };
     let previous = bindings.insert(instance_id.to_owned(), staged.clone());
     // Write-ahead snapshots remain recoverable even if publication is interrupted.
     save_persisted_bindings(state_dir, &bindings)?;
     if let Err(error) = write_t3_settings_json(state_dir, &settings) {
-        if is_antigravity { return Err(error); }
+        if owns_proxy { return Err(error); }
         if let Some(previous) = previous { bindings.insert(instance_id.to_owned(), previous); }
         else { bindings.remove(instance_id); }
         return match save_persisted_bindings(state_dir, &bindings) {
@@ -1939,7 +2131,7 @@ fn persist_provider_entry(
             Err(restore_error) => Err(format!("{error}\n{restore_error}")),
         };
     }
-    if is_antigravity {
+    if owns_proxy {
         bindings.insert(instance_id.to_owned(), antigravity_proxy::finish_binding(staged));
         save_persisted_bindings(state_dir, &bindings)?;
     }
@@ -1983,7 +2175,7 @@ fn save_provider_binding(
     instance_id: &str,
     binding: PersistedProviderBinding,
 ) -> Result<(), String> {
-    let mut bindings = if binding.driver == DRIVER_ANTIGRAVITY {
+    let mut bindings = if antigravity_proxy::supports(&binding.driver) {
         antigravity_proxy::checked_bindings(state_dir)?
     } else { load_persisted_bindings(state_dir) };
     bindings.insert(instance_id.to_owned(), binding);
@@ -2045,10 +2237,9 @@ async fn write_provider_account(
     let mut routing = Map::new();
     // Resolve before credential preparation/verification so proxy failures cannot
     // become a new unproxied provider. Other drivers never enter this path.
-    let proxy = if driver == DRIVER_ANTIGRAVITY {
-        let fallback = json!({"driver": DRIVER_ANTIGRAVITY, "config": {"authMethod": "oauth-personal"}});
-        let entry = prepared_entry.unwrap_or_else(|| fallback.as_object().expect("fixture object"));
-        Some(antigravity_proxy::prepare(state_dir, &instance_id, &account_id, entry).await?)
+    let proxy = if antigravity_proxy::supports(&driver) {
+        let entry = entry_obj.cloned().unwrap_or_default();
+        Some(antigravity_proxy::prepare(state_dir, &instance_id, &driver, &account_id, &entry).await?)
     } else {
         None
     };
@@ -2092,6 +2283,12 @@ async fn write_provider_account(
                     .await
                     .map_err(|error| error.to_string())??;
                 }
+                // T3 uses this isolated home directly. A compatibility slug only
+                // makes sense when a gateway is actually rewriting its requests.
+                let home = target_home.clone();
+                let id = account_id.clone();
+                tokio::task::spawn_blocking(move || sync_t3_direct_models(&home, &id))
+                    .await.map_err(|error| error.to_string())??;
             }
             routing.insert("setupMode".into(), json!("existing"));
             routing.insert("homePath".into(), json!(target_home));
@@ -2200,7 +2397,16 @@ fn write_antigravity_account_to_t3_profile(
     )
 }
 
-pub(super) fn write_antigravity_acp_profile(
+pub(crate) fn write_antigravity_acp_oauth_profile(
+    profile_dir: &Path,
+    account: &crate::models::Account,
+) -> Result<(), String> {
+    write_antigravity_acp_profile(
+        profile_dir, account, ANTIGRAVITY_OAUTH_CLIENT_ID, ANTIGRAVITY_OAUTH_CLIENT_SECRET,
+    )
+}
+
+pub(crate) fn write_antigravity_acp_profile(
     profile_dir: &Path,
     ag_account: &crate::models::Account,
     client_id: &str,
@@ -2304,7 +2510,7 @@ pub(super) fn write_antigravity_acp_profile(
     Ok(())
 }
 
-fn clear_claude_oauth_account_if_present(target_dir: &Path) {
+pub(crate) fn clear_claude_oauth_account_if_present(target_dir: &Path) {
     if let Ok(path) = claude_account::get_claude_code_global_config_path(target_dir) {
         if let Ok(raw) = fs::read_to_string(&path) {
             if let Ok(mut value) = serde_json::from_str::<Value>(&raw) {
@@ -2437,7 +2643,7 @@ fn build_thinking_option_descriptors(
     vec![desc]
 }
 
-fn build_antigravity_models_from_session(session_result: &Value) -> Vec<Value> {
+pub(crate) fn build_antigravity_models_from_session(session_result: &Value) -> Vec<Value> {
     let config_options = session_result
         .get("configOptions")
         .and_then(Value::as_array)
@@ -2574,10 +2780,7 @@ async fn verify_and_cache_antigravity_profile(
     cmd.arg("acp")
         .arg("--gemini-dir").arg(&profile_dir)
         .args(["--app-data-dir", "antigravity-acp"])
-        .current_dir(&probe_cwd)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .kill_on_drop(true);
+        .current_dir(&probe_cwd);
     if let Some(overrides) = proxy_overrides {
         cmd.envs(overrides.iter().map(|(key, value)| (key, value)));
     }
@@ -2611,7 +2814,12 @@ async fn verify_and_cache_antigravity_profile(
         cmd.env("TEMP", &temp_root).env("TMP", &temp_root);
     }
 
-    let mut child = match cmd.spawn() {
+    let mut child = match super::antigravity_background::spawn(
+        cmd,
+        super::antigravity_background::Input::Piped,
+    )
+    .await
+    {
         Ok(child) => child,
         Err(err) => {
             let _ = fs::remove_dir_all(&probe_cwd);
@@ -2850,6 +3058,19 @@ async fn verify_and_cache_antigravity_profile(
     Ok(Some(cache_payload))
 }
 
+/// Keep the reservation from before stopping T3 until the new process starts.
+pub(crate) async fn reserve_t3_launch(
+    t3_instance_id: &str,
+) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
+    let id = t3_instance_id.to_owned();
+    let (_, state_dir) = tokio::task::spawn_blocking(move || {
+        resolve_state_dir_for_t3_instance(Some(&id))
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    codex_proxy::reserve_launch_or_sync(&state_dir).await
+}
+
 /// 在关闭旧 T3 Code 进程之后、拉起新 T3 Code 进程之前调用：
 /// 恢复 Antigravity 已验证模型缓存（防止旧进程退出前冲掉磁盘缓存），并自动修复任何旧格式凭据或遗留的 Codex shadow 目录。
 pub async fn prepare_before_t3_launch(t3_instance_id: Option<&str>) -> Result<(), String> {
@@ -2858,6 +3079,8 @@ pub async fn prepare_before_t3_launch(t3_instance_id: Option<&str>) -> Result<()
         crate::modules::logger::log_warn(&format!("[T3 Code] Could not apply saved default accounts before launch: {error}"));
     }
     antigravity_proxy::before_launch(&resolved_t3_id, &state_dir).await?;
+    codex_proxy::before_launch(&resolved_t3_id, &state_dir).await?;
+    antigravity_proxy::sync_qoder_before_launch(&resolved_t3_id, &state_dir).await?;
     let isolation = tokio::task::spawn_blocking({
         let state_dir = state_dir.clone();
         move || {
@@ -2883,7 +3106,11 @@ pub async fn prepare_before_t3_launch(t3_instance_id: Option<&str>) -> Result<()
     }
     let Ok(workspace) = tokio::task::spawn_blocking({
         let id = resolved_t3_id.clone();
-        move || get_provider_workspace(Some(&id))
+        let dir = state_dir.clone();
+        move || {
+            let t3_running = resolve_t3_running_for_instance(&id);
+            build_provider_workspace(id, dir, t3_running, true)
+        }
     })
     .await
     .ok()
@@ -3024,6 +3251,24 @@ pub async fn upsert_provider_instance(
         .map_err(|error| error.to_string())?
 }
 
+pub async fn retry_provider_models(
+    t3_instance_id: Option<String>,
+    provider_instance_id: String,
+) -> Result<(), String> {
+    let (target_id, state_dir) = tokio::task::spawn_blocking(move || {
+        let (target_id, state_dir) = resolve_state_dir_for_t3_instance(t3_instance_id.as_deref())?;
+        if !resolve_t3_running_for_instance(&target_id) {
+            return Err(live::message("switchControlUnavailable"));
+        }
+        Ok::<_, String>((target_id, state_dir))
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    live::schedule_model_refresh(&target_id, &state_dir, &provider_instance_id);
+    t3code_app_injection::notify_provider_binding_changed(&target_id);
+    Ok(())
+}
+
 pub async fn refresh_provider_account_quota(
     t3_instance_id: Option<&str>,
     provider_instance_id: &str,
@@ -3044,10 +3289,13 @@ pub async fn refresh_provider_account_quota(
         .ok_or_else(|| "Provider 实例不存在".to_string())?;
 
     if provider.bound_is_api_service {
-        let ok = crate::modules::codex_app_injection::refresh_t3code_gateway_quota().await;
-        if !ok {
-            return Err("刷新 Codex API 服务额度失败".to_string());
-        }
+        crate::modules::codex_app_injection::refresh_t3code_gateway_quota()
+            .await
+            .map_err(|key| crate::modules::i18n::translate(
+                &crate::modules::config::get_user_config().language,
+                &format!("common.codexUsage.{key}"),
+                &[],
+            ))?;
     } else if let Some(account_id) = provider.bound_account_id {
         refresh_bound_account_quota(&provider.driver, &account_id).await?;
     } else {
@@ -3074,7 +3322,7 @@ pub(crate) struct T3CodeTrayProviderSummary {
     pub provider_quota: Option<crate::modules::codex_provider_pool_quota::ProviderPoolQuota>,
 }
 
-fn build_t3_api_service_fallback_windows() -> Vec<T3CodeQuotaWindowView> {
+pub(crate) fn build_t3_api_service_fallback_windows() -> Vec<T3CodeQuotaWindowView> {
     crate::modules::codex_local_access::menu_bar_api_service_quota()
         .windows
         .into_iter()
@@ -3207,7 +3455,7 @@ pub(crate) fn list_default_tray_provider_summaries() -> Vec<T3CodeTrayProviderSu
                 &driver,
                 entry,
                 &persisted,
-                candidates,
+                &mut Candidates::All(candidates),
             )
         } else {
             let auth_method = config_obj
@@ -3239,7 +3487,7 @@ pub(crate) fn list_default_tray_provider_summaries() -> Vec<T3CodeTrayProviderSu
                 antigravity_email.as_deref(),
                 config_obj,
                 &persisted,
-                candidates,
+                &mut Candidates::All(candidates),
             )
         };
 
@@ -3352,4 +3600,21 @@ pub(crate) fn parse_t3code_reset_ts(reset_time: Option<&str>) -> Option<i64> {
     chrono::DateTime::parse_from_rfc3339(trimmed)
         .ok()
         .map(|dt| dt.timestamp())
+}
+
+fn sync_t3_direct_models(home: &std::path::Path, account_id: &str) -> Result<(), String> {
+    if codex_local_access::profile_uses_provider_gateway_account(home, account_id) {
+        return Ok(());
+    }
+    let Some(account) = codex_account::load_account(account_id) else { return Ok(()) };
+    if !account.is_api_key_auth() || !codex_account::account_wire_api_is_responses(&account) {
+        return Ok(());
+    }
+    let configured = codex_account::configured_provider_base_url(home);
+    let matched = configured.as_deref().zip(account.api_base_url.as_deref())
+        .is_some_and(|(base, upstream)| base.trim_end_matches('/') == upstream.trim_end_matches('/'));
+    if matched {
+        codex_account::sync_discovered_provider_catalog_to_dir(home, &account)?;
+    }
+    Ok(())
 }

@@ -1,3 +1,4 @@
+import { guideUsed } from '../components/account-guide/model';
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Crosshair, X } from 'lucide-react';
 import { PlatformOverviewTabsHeader, PlatformOverviewTab } from '../components/platform/PlatformOverviewTabsHeader';
@@ -10,11 +11,10 @@ import {
   type CodebuddyOfficialQuotaResource,
   getCodebuddyAccountDisplayEmail,
   getCodebuddyOfficialQuotaModel,
-  getCodebuddyPlanBadge,
-  getCodebuddyTierBadgeClass,
-  getCodebuddyUsage,
   getCodebuddyQuotaCategoryGroups,
 } from '../types/codebuddy';
+import { getCodebuddySuitePlanBadge } from '../presentation/codebuddyPlanBadge';
+import { getUsage as getCodebuddyUsage } from '../utils/codebuddy-suite/quota-model';
 import { useProviderAccountsPage } from '../hooks/useProviderAccountsPage';
 import { useWorkbuddyProbeAutoRecheck } from '../hooks/useWorkbuddyProbeAutoRecheck';
 import { CodebuddySuiteAccountsSharedView, type CodebuddySuiteAccountsPlatformConfig } from '../components/codebuddy-suite/CodebuddySuiteAccountsSharedView';
@@ -97,9 +97,9 @@ const codebuddyCnPlatformConfig: CodebuddySuiteAccountsPlatformConfig<CodebuddyA
     failedMessage: (t, error) => t('codebuddyCn.syncFailed', '同步失败: {{error}}', { error }),
   },
   getDisplayEmail: (account) => getCodebuddyAccountDisplayEmail(account),
-  getPlanBadge: (account) => getCodebuddyPlanBadge(account),
-  getPlanBadgeClass: getCodebuddyTierBadgeClass,
-  getUsage: (account) => getCodebuddyUsage(account),
+  getPlanBadge: (account) => getCodebuddySuitePlanBadge('codebuddy_cn', account),
+  getUsage: getCodebuddyUsage,
+  isAuthExpired: (account) => account.status === 'expired',
   getQuotaGroups: (account, t) => getCodebuddyQuotaCategoryGroups(account, t).map((group) => ({
     ...group,
     items: [...group.items].sort(compareQuotaItems),
@@ -115,8 +115,8 @@ const codebuddyCnPlatformConfig: CodebuddySuiteAccountsPlatformConfig<CodebuddyA
 
 export function CodebuddyCnAccountsPage() {
   const [activeTab, setActiveTab] = useState<PlatformOverviewTab>('overview');
-  const [probeOpen, setProbeOpen] = useState(false);
   const [probeAccountId, setProbeAccountId] = useState<string | null>(null);
+  const [probeOpen, setProbeOpen] = useState(false);
   const [probeVersion, setProbeVersion] = useState(0);
   const [launchAccountId, setLaunchAccountId] = useState<string | null>(null);
   // 注入结果用内联提示（与页面其他 role="status" 提示同一视觉语言），不用全局浮层。
@@ -206,10 +206,13 @@ export function CodebuddyCnAccountsPage() {
       injectToVSCode: codebuddyCnService.injectCodebuddyCnToVSCode,
     },
     getDisplayEmail: (account) => getCodebuddyAccountDisplayEmail(account),
+    isAccountAuthExpired: (accountId) => useCodebuddyCnAccountStore.getState().accounts.some(
+      (account) => account.id === accountId && account.status === 'expired',
+    ),
   });
 
   const launchAccount = store.accounts.find((account) => account.id === launchAccountId);
-  const launchPlan = launchAccount ? getCodebuddyPlanBadge(launchAccount) : '';
+  const launchPlan = launchAccount && getCodebuddySuitePlanBadge('codebuddy_cn', launchAccount);
 
   async function launchDesktop(accountId: string) {
     try {
@@ -249,15 +252,15 @@ export function CodebuddyCnAccountsPage() {
           <CodebuddyQuotaCreditsSummary groups={groups} />
         ) : null;
       },
+      onBatchProbe: () => { setProbeAccountId(null); setProbeOpen(true); },
       renderCardActionExtra: (account) => (
         <button
           type="button"
           className="card-action-btn"
-          onClick={() => {
-            setProbeAccountId(account.id);
-            setProbeOpen(true);
-          }}
-          title={page.t('workbuddy.modelProbe.title', '探测模型')}
+          onClick={() => { setProbeOpen(false); setProbeAccountId(account.id); }}
+          title={page.t('workbuddy.modelProbe.title')}
+          aria-label={page.t('workbuddy.modelProbe.title')}
+          aria-haspopup="dialog"
         >
           <Crosshair size={14} />
         </button>
@@ -269,19 +272,6 @@ export function CodebuddyCnAccountsPage() {
 
   return (
     <div className={`ghcp-accounts-page ${codebuddyCnPlatformConfig.pageClassName}`}>
-      <div className="page-toolbar workbuddy-probe-toolbar">
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          onClick={() => {
-            setProbeAccountId(null);
-            setProbeOpen(true);
-          }}
-        >
-          <Crosshair size={14} aria-hidden="true" />
-          {page.t('workbuddy.modelProbe.open', '批量探测模型')}
-        </button>
-      </div>
       <PlatformOverviewTabsHeader
         platform="codebuddy_cn"
         active={activeTab}
@@ -315,27 +305,33 @@ export function CodebuddyCnAccountsPage() {
           onLaunchAccount={(account) => setLaunchAccountId(account.id)}
           onRefreshAccounts={() => { store.fetchAccounts(); }}
         />
+
       )}
-      {probeOpen && (
+      {(probeOpen || probeAccountId) && (
         <WorkbuddyModelProbeModal
           platform="codebuddy_cn"
           accounts={store.accounts}
-          currentAccountId={probeAccountId ?? store.currentAccountId}
-          onClose={() => setProbeOpen(false)}
+          currentAccountId={store.currentAccountId}
+          selectedAccountIds={Array.from(page.selected)}
+          lockedAccountId={probeAccountId}
+          onClose={() => { setProbeOpen(false); setProbeAccountId(null); }}
         />
       )}
-      {launchAccount && (
+      {launchAccount && launchPlan && (
         <CodebuddyLaunchDialog
           key={launchAccount.id}
           account={{ region: 'china', accountId: launchAccount.id }}
           accountLabel={page.maskAccountText(getCodebuddyAccountDisplayEmail(launchAccount))}
-          plan={launchPlan}
-          planClass={getCodebuddyTierBadgeClass(launchPlan)}
+          plan={launchPlan.label}
+          planClass={launchPlan.className}
           onLaunchDesktop={() => launchDesktop(launchAccount.id)}
           onInjectVscodeExt={() => handleInjectToVSCodeExt(launchAccount.id)}
           onInjectJetBrains={hasJetBrainsTarget ? () => handleInjectToJetBrains(launchAccount.id) : undefined}
           onInjectCli={() => handleInjectToCli(launchAccount.id)}
-          onClose={() => setLaunchAccountId(null)}
+          onClose={(launched) => {
+            if (launched) guideUsed('codebuddy_cn', launchAccount.id);
+            setLaunchAccountId(null);
+          }}
         />
       )}
     </div>

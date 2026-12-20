@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { ACCOUNTS_CHANGED_EVENT, type AccountSyncEventPayload } from '../utils/accountSyncEvents';
 import { CodebuddySuiteAccountsSharedView, type CodebuddySuiteAccountsPlatformConfig } from '../components/codebuddy-suite/CodebuddySuiteAccountsSharedView';
+import { WorkbuddyAiCheckinModal } from '../components/codebuddy-suite/CodebuddySuiteCheckinModal';
 import { WorkbuddyCreditsSummary } from '../components/codebuddy-suite/WorkbuddyCredits';
 import { PlatformOverviewTabsHeader } from '../components/platform/PlatformOverviewTabsHeader';
 import { useProviderAccountsPage } from '../hooks/useProviderAccountsPage';
@@ -10,11 +11,11 @@ import { useWorkbuddyAiAccountStore } from '../stores/useWorkbuddyAiAccountStore
 import {
   type WorkbuddyAccount,
   getWorkbuddyAccountDisplayEmail,
-  getWorkbuddyAiPlanBadge,
   getWorkbuddyQuotaCategoryGroups,
   getWorkbuddyUsage,
 } from '../types/workbuddy';
-import { getWorkbuddyAiCredits, getWorkbuddyAiPlan } from '../utils/workbuddyCredits';
+import { getWorkbuddyAiCredits } from '../utils/workbuddyCredits';
+import { getCodebuddySuitePlanBadge } from '../presentation/codebuddyPlanBadge';
 
 const config: CodebuddySuiteAccountsPlatformConfig<WorkbuddyAccount> = {
   pageClassName: 'workbuddy-accounts-page',
@@ -60,8 +61,7 @@ const config: CodebuddySuiteAccountsPlatformConfig<WorkbuddyAccount> = {
   importLocalClientKey: 'workbuddyAi.importClient',
   importLocalClientDefault: '',
   getDisplayEmail: getWorkbuddyAccountDisplayEmail,
-  getPlanBadge: getWorkbuddyAiPlanBadge,
-  getPlanBadgeClass: (_badge, account) => getWorkbuddyAiPlan(account).style,
+  getPlanBadge: (account) => getCodebuddySuitePlanBadge('workbuddy_ai', account),
   getUsage: getWorkbuddyUsage,
   getQuotaGroups: getWorkbuddyQuotaCategoryGroups,
   hasQuotaData: (_account, groups) => groups.some((group) => group.items.length > 0),
@@ -74,6 +74,7 @@ const config: CodebuddySuiteAccountsPlatformConfig<WorkbuddyAccount> = {
   usagePrefix: 'workbuddy',
   quotaPrefix: 'workbuddy',
   tableUsageClassName: 'workbuddy-table-usage',
+  CheckinModal: WorkbuddyAiCheckinModal,
 };
 
 export function WorkbuddyAiAccountsPage() {

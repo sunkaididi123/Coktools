@@ -1,56 +1,106 @@
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
+    fs::File,
     io,
     os::windows::{
+        ffi::OsStrExt,
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
         process::CommandExt,
     },
+    path::Path,
     process::{self, Command, Stdio},
+    sync::Mutex,
+    thread,
 };
 
 use windows::{
-    core::PCWSTR,
+    core::{PCWSTR, PWSTR},
     Win32::{
-        Foundation::{BOOL, GENERIC_ALL, HANDLE},
-        Security::SECURITY_ATTRIBUTES,
+        Foundation::{SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0},
         System::{
+            Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
             JobObjects::{
                 AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
                 SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
                 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             },
-            StationsAndDesktops::{CloseDesktop, CreateDesktopW, DESKTOP_CONTROL_FLAGS, HDESK},
-            Threading::{GetCurrentProcess, CREATE_NO_WINDOW},
+            StationsAndDesktops::{
+                CloseDesktop, CreateDesktopW, OpenDesktopW, DESKTOP_CONTROL_FLAGS,
+                DESKTOP_CREATEWINDOW, DESKTOP_READOBJECTS, HDESK,
+            },
+            Threading::{
+                CreateProcessW, GetCurrentProcess, GetExitCodeProcess, WaitForSingleObject,
+                CREATE_NO_WINDOW, INFINITE, PROCESS_INFORMATION, STARTF_USESTDHANDLES,
+                STARTUPINFOW,
+            },
         },
     },
 };
 
+#[path = "antigravity_background_worker.rs"]
+pub(super) mod worker;
+
 pub(super) const RUN_ARG: &str = "--antigravity-background-worker";
 pub(super) const PID_MODE: &str = "pid";
 pub(super) const DIRECT_MODE: &str = "direct";
+const SCRIPT_PID_MODE: &str = "script-pid";
+const SCRIPT_DIRECT_MODE: &str = "script-direct";
 const DESKTOP_PREFIX: &str = "CockpitAntigravityBackground-";
+static SHARED_DESKTOP_READY: Mutex<bool> = Mutex::new(false);
+
+pub(super) fn shared_desktop_name() -> String {
+    format!("{DESKTOP_PREFIX}{}", process::id())
+}
+
+pub(super) fn ensure_shared_desktop() -> io::Result<()> {
+    let mut ready = SHARED_DESKTOP_READY
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if *ready {
+        return Ok(());
+    }
+
+    // Creating a desktop can associate it with the calling thread, so keep
+    // creation off threads used by the GUI or async runtime.
+    thread::Builder::new()
+        .spawn(|| -> io::Result<()> {
+            let name = shared_desktop_name();
+            let wide_name = wide(OsStr::new(&name));
+            // Keep this non-inheritable handle open until the host exits so
+            // the desktop survives even when no workers are running.
+            let _desktop = unsafe {
+                CreateDesktopW(
+                    PCWSTR(wide_name.as_ptr()),
+                    PCWSTR::null(),
+                    None,
+                    DESKTOP_CONTROL_FLAGS(0),
+                    DESKTOP_CREATEWINDOW.0,
+                    None,
+                )
+            }?;
+            Ok(())
+        })?
+        .join()
+        .map_err(|_| io::Error::other("Antigravity desktop setup thread panicked"))??;
+    *ready = true;
+    Ok(())
+}
+
+fn wide(name: &OsStr) -> Vec<u16> {
+    name.encode_wide().chain(Some(0)).collect()
+}
 
 struct Desktop(HDESK);
 
 impl Desktop {
-    fn create() -> io::Result<Self> {
-        let name = format!("{DESKTOP_PREFIX}{}", process::id());
-        let name: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
-        let attributes = SECURITY_ATTRIBUTES {
-            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: std::ptr::null_mut(),
-            bInheritHandle: BOOL(1),
-        };
-        // This worker owns the only inheritable desktop handle. Windows uses it
-        // for the CLI and its descendants, including tools that request a console.
+    fn open(name: &[u16]) -> io::Result<Self> {
+        // Keep the desktop available if the host exits while this worker runs.
         let desktop = unsafe {
-            CreateDesktopW(
+            OpenDesktopW(
                 PCWSTR(name.as_ptr()),
-                PCWSTR::null(),
-                None,
                 DESKTOP_CONTROL_FLAGS(0),
-                GENERIC_ALL.0,
-                Some(&attributes),
+                false,
+                DESKTOP_READOBJECTS.0,
             )
         }?;
         Ok(Self(desktop))
@@ -59,7 +109,7 @@ impl Desktop {
 
 impl Drop for Desktop {
     fn drop(&mut self) {
-        // SAFETY: the worker owns this handle and never attaches to the desktop.
+        // SAFETY: this handle is owned here and the worker never attaches to it.
         let _ = unsafe { CloseDesktop(self.0) };
     }
 }
@@ -91,25 +141,171 @@ fn exit_with_error(error: io::Error) -> ! {
     process::exit(1)
 }
 
-fn run_on_hidden_desktop(command: &mut Command, report_pid: bool) -> ! {
-    let _desktop = Desktop::create().unwrap_or_else(|error| exit_with_error(error));
+fn append_quoted_arg(command_line: &mut Vec<u16>, arg: &OsStr) {
+    const QUOTE: u16 = b'"' as u16;
+    const BACKSLASH: u16 = b'\\' as u16;
+    command_line.push(QUOTE);
+    let mut backslashes = 0;
+    for unit in arg.encode_wide() {
+        if unit == BACKSLASH {
+            backslashes += 1;
+            continue;
+        }
+        // Double the backslashes before a quote, then escape that quote.
+        if unit == QUOTE {
+            command_line.extend(std::iter::repeat_n(BACKSLASH, backslashes + 1));
+        }
+        command_line.extend(std::iter::repeat_n(BACKSLASH, backslashes));
+        command_line.push(unit);
+        backslashes = 0;
+    }
+    command_line.extend(std::iter::repeat_n(BACKSLASH, backslashes * 2));
+    command_line.push(QUOTE);
+}
+
+fn command_line(
+    binary: &OsStr,
+    args: impl IntoIterator<Item = impl AsRef<OsStr>>,
+) -> io::Result<Vec<u16>> {
+    let mut command_line = Vec::new();
+    append_quoted_arg(&mut command_line, binary);
+    for arg in args {
+        command_line.push(b' ' as u16);
+        append_quoted_arg(&mut command_line, arg.as_ref());
+    }
+    if command_line.contains(&0) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    command_line.push(0);
+    Ok(command_line)
+}
+
+fn spawn_cli(
+    desktop: &mut [u16],
+    binary: &OsStr,
+    args: impl IntoIterator<Item = OsString>,
+    report_pid: bool,
+) -> io::Result<(OwnedHandle, u32)> {
+    let application = wide(binary);
+    let mut command_line = command_line(binary, args)?;
+
+    let stdin = unsafe { GetStdHandle(STD_INPUT_HANDLE) }.ok();
+    let stdout = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) }.ok();
+    // The ACP worker keeps stderr for the PID and discards CLI diagnostics.
+    let stderr = (!report_pid)
+        .then(|| unsafe { GetStdHandle(STD_ERROR_HANDLE) }.ok())
+        .flatten();
+    let null = if stdin.is_none() || stdout.is_none() || stderr.is_none() {
+        let file = File::options().read(true).write(true).open("NUL")?;
+        unsafe {
+            SetHandleInformation(
+                HANDLE(file.as_raw_handle()),
+                HANDLE_FLAG_INHERIT.0,
+                HANDLE_FLAG_INHERIT,
+            )
+        }?;
+        Some(file)
+    } else {
+        None
+    };
+    let null_handle = null
+        .as_ref()
+        .map_or(HANDLE::default(), |file| HANDLE(file.as_raw_handle()));
+    let startup = STARTUPINFOW {
+        cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+        // Explicitly assign the desktop. Inheriting a desktop handle alone
+        // does not always place the CLI and its console children there.
+        lpDesktop: PWSTR(desktop.as_mut_ptr()),
+        dwFlags: STARTF_USESTDHANDLES,
+        hStdInput: stdin.unwrap_or(null_handle),
+        hStdOutput: stdout.unwrap_or(null_handle),
+        hStdError: stderr.unwrap_or(null_handle),
+        ..Default::default()
+    };
+    let mut child = PROCESS_INFORMATION::default();
+    unsafe {
+        CreateProcessW(
+            PCWSTR(application.as_ptr()),
+            PWSTR(command_line.as_mut_ptr()),
+            None,
+            None,
+            true,
+            CREATE_NO_WINDOW,
+            None,
+            PCWSTR::null(),
+            &startup,
+            &mut child,
+        )?;
+        drop(OwnedHandle::from_raw_handle(child.hThread.0));
+        Ok((
+            OwnedHandle::from_raw_handle(child.hProcess.0),
+            child.dwProcessId,
+        ))
+    }
+}
+
+fn run_on_hidden_desktop(
+    name: &OsStr,
+    binary: &OsStr,
+    args: impl IntoIterator<Item = OsString>,
+    report_pid: bool,
+) -> ! {
+    let mut name = wide(name);
+    let _desktop = Desktop::open(&name).unwrap_or_else(|error| exit_with_error(error));
     let _job = join_worker_job().unwrap_or_else(|error| exit_with_error(error));
+    let is_script = Path::new(binary)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
+    let (child, pid) = if is_script {
+        // Run Rust's batch-file launcher inside the assigned desktop so it
+        // handles cmd.exe quoting and reports the same process PID as before.
+        let relay = std::env::current_exe().unwrap_or_else(|error| exit_with_error(error));
+        let mode = if report_pid {
+            SCRIPT_PID_MODE
+        } else {
+            SCRIPT_DIRECT_MODE
+        };
+        let relay_args = [RUN_ARG.into(), mode.into(), binary.to_owned()];
+        spawn_cli(
+            &mut name,
+            relay.as_os_str(),
+            relay_args.into_iter().chain(args),
+            false,
+        )
+    } else {
+        spawn_cli(&mut name, binary, args, report_pid)
+    }
+    .unwrap_or_else(|error| exit_with_error(error));
+    if report_pid && !is_script {
+        eprintln!("{pid}");
+    }
+    wait_for_cli(child);
+}
+
+fn run_script(binary: &OsStr, args: impl Iterator<Item = OsString>, report_pid: bool) -> ! {
+    let mut command = Command::new(binary);
+    command.args(args).creation_flags(CREATE_NO_WINDOW.0);
     if report_pid {
-        // ACP already discards its stderr. Reserve the worker's stderr for the
-        // actual CLI PID used to select the current process's identity log.
         command.stderr(Stdio::null());
     }
-    let mut child = command
-        .creation_flags(CREATE_NO_WINDOW.0)
+    let child = command
         .spawn()
         .unwrap_or_else(|error| exit_with_error(error));
     if report_pid {
         eprintln!("{}", child.id());
     }
-    match child.wait() {
-        Ok(status) => process::exit(status.code().unwrap_or(1)),
-        Err(error) => exit_with_error(error),
+    wait_for_cli(child.into());
+}
+
+fn wait_for_cli(child: OwnedHandle) -> ! {
+    let child = HANDLE(child.as_raw_handle());
+    if unsafe { WaitForSingleObject(child, INFINITE) } != WAIT_OBJECT_0 {
+        exit_with_error(io::Error::last_os_error());
     }
+    let mut status = 0;
+    unsafe { GetExitCodeProcess(child, &mut status) }
+        .unwrap_or_else(|error| exit_with_error(error.into()));
+    process::exit(status as i32);
 }
 
 pub(crate) fn try_run() -> Option<i32> {
@@ -117,44 +313,102 @@ pub(crate) fn try_run() -> Option<i32> {
     if args.next().as_deref() != Some(OsStr::new(RUN_ARG)) {
         return None;
     }
-    let report_pid = match args.next().as_deref().and_then(OsStr::to_str) {
-        Some(PID_MODE) => true,
-        Some(DIRECT_MODE) => false,
+    let mode = args.next();
+    let mode = mode.as_deref().and_then(OsStr::to_str);
+    let report_pid = match mode {
+        Some(PID_MODE | SCRIPT_PID_MODE) => true,
+        Some(DIRECT_MODE | SCRIPT_DIRECT_MODE) => false,
         _ => return Some(2),
+    };
+    if matches!(mode, Some(SCRIPT_PID_MODE | SCRIPT_DIRECT_MODE)) {
+        let Some(binary) = args.next() else {
+            return Some(2);
+        };
+        run_script(&binary, args, report_pid);
+    }
+    let Some(name) = args.next() else {
+        return Some(2);
     };
     let Some(binary) = args.next() else {
         return Some(2);
     };
-    run_on_hidden_desktop(Command::new(binary).args(args), report_pid);
+    run_on_hidden_desktop(&name, &binary, args, report_pid);
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::{spawn, Input};
     use super::*;
-    use std::{
-        io::{BufRead, BufReader, Write},
-        process::Stdio,
-        time::Duration,
-    };
-    use windows::Win32::Foundation::WAIT_OBJECT_0;
+    use std::{io::Write, time::Duration};
+    use tokio::io::{AsyncBufReadExt, BufReader};
     use windows::Win32::System::{
         StationsAndDesktops::{GetThreadDesktop, GetUserObjectInformationW, UOI_NAME},
-        Threading::{
-            GetCurrentThreadId, OpenProcess, WaitForSingleObject, CREATE_NEW_CONSOLE,
-            PROCESS_SYNCHRONIZE,
-        },
+        Threading::{GetCurrentThreadId, OpenProcess, CREATE_NEW_CONSOLE, PROCESS_SYNCHRONIZE},
     };
 
     const STAGE: &str = "COCKPIT_TEST_ANTIGRAVITY_BACKGROUND_DESKTOP_STAGE";
+    const FIXTURE_DESKTOP: &str = "COCKPIT_TEST_ANTIGRAVITY_BACKGROUND_DESKTOP_NAME";
+    const FIXTURE_ARGUMENT: &str = "测试 with a \\\"quote and a trailing slash\\";
 
     fn fixture(stage: &str) -> Command {
         let thread = std::thread::current();
         let test = thread.name().unwrap();
         let mut command = Command::new(std::env::current_exe().unwrap());
         command
-            .args(["--exact", test, "--nocapture"])
+            .args(["--exact", test, "--nocapture", "--include-ignored"])
             .env(STAGE, stage);
         command
+    }
+
+    async fn worker_fixture(input: Input) -> worker::Child {
+        let mut worker = fixture("worker");
+        worker.env(FIXTURE_DESKTOP, shared_desktop_name());
+        spawn(worker.into(), input).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn worker_startup_suppresses_feedback_and_preserves_the_launch_context() {
+        use windows::Win32::System::Threading::{GetStartupInfoW, STARTF_FORCEOFFFEEDBACK};
+        if std::env::var(STAGE).as_deref() == Ok("startup") {
+            let mut info = STARTUPINFOW::default();
+            unsafe { GetStartupInfoW(&mut info) };
+            assert!(info.dwFlags.contains(STARTF_FORCEOFFFEEDBACK));
+            assert!(info.dwFlags.contains(STARTF_USESTDHANDLES));
+            assert_eq!(std::env::args_os().last().unwrap(), FIXTURE_ARGUMENT);
+            assert_eq!(std::env::var("COCKPIT_FIXTURE_ENV").unwrap(), "测试=value");
+            assert!(std::env::var_os("PATH").is_none());
+            assert!(Path::new("cwd-marker").is_file());
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        File::create(dir.path().join("cwd-marker")).unwrap();
+        let mut command = fixture("startup");
+        command
+            .args(["--skip", FIXTURE_ARGUMENT])
+            .current_dir(dir.path())
+            .env("COCKPIT_FIXTURE_ENV", "测试=value")
+            .env_remove("Path");
+        let output = spawn(command.into(), Input::Null)
+            .await
+            .unwrap()
+            .wait_with_output()
+            .await
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+
+    fn run_worker_fixture(report_pid: bool) -> ! {
+        let name = std::env::var_os(FIXTURE_DESKTOP).unwrap();
+        // Only the test for this worker runs in the fixture process.
+        std::env::set_var(STAGE, "cli");
+        let mut cli = fixture("cli");
+        cli.args(["--skip", FIXTURE_ARGUMENT]);
+        run_on_hidden_desktop(
+            &name,
+            cli.get_program(),
+            cli.get_args().map(OsStr::to_owned),
+            report_pid,
+        );
     }
 
     fn desktop_name() -> String {
@@ -173,13 +427,23 @@ mod tests {
         String::from_utf16_lossy(&buffer[..buffer.iter().position(|value| *value == 0).unwrap()])
     }
 
-    #[test]
-    fn worker_and_its_console_descendant_use_the_same_private_desktop() {
+    #[tokio::test]
+    async fn sequential_and_parallel_workers_share_a_private_desktop_with_their_descendants() {
+        assert_worker_desktop_reuse(CREATE_NO_WINDOW.0).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "creates a console and requires an isolated Windows runner"]
+    async fn forced_console_descendant_uses_the_private_desktop() {
+        assert_worker_desktop_reuse(CREATE_NEW_CONSOLE.0).await;
+    }
+
+    async fn assert_worker_desktop_reuse(descendant_flags: u32) {
         match std::env::var(STAGE).as_deref() {
-            Ok("worker") => run_on_hidden_desktop(&mut fixture("cli"), false),
+            Ok("worker") => run_worker_fixture(false),
             Ok("cli") => {
-                let output = fixture("console")
-                    .creation_flags(CREATE_NEW_CONSOLE.0)
+                let output = fixture("descendant")
+                    .creation_flags(descendant_flags)
                     .output()
                     .unwrap();
                 assert!(output.status.success(), "{:?}", output);
@@ -188,42 +452,83 @@ mod tests {
                 assert!(
                     String::from_utf8_lossy(&output.stdout).contains(&format!("desktop={desktop}"))
                 );
+                println!("desktop={desktop}");
+                // Keep the fixture alive while its caller holds stdin open.
+                io::stdin().read_line(&mut String::new()).unwrap();
             }
-            Ok("console") => println!("desktop={}", desktop_name()),
+            Ok("descendant") => println!("desktop={}", desktop_name()),
             _ => {
-                let output = fixture("worker")
-                    .creation_flags(CREATE_NO_WINDOW.0)
-                    .output()
+                let caller_desktop = desktop_name();
+                let shared_name = shared_desktop_name();
+                assert_ne!(shared_name, caller_desktop);
+                assert_eq!(desktop_name(), caller_desktop);
+                let marker = format!("desktop={shared_name}");
+
+                let output = worker_fixture(Input::Null)
+                    .await
+                    .wait_with_output()
+                    .await
                     .unwrap();
-                assert!(output.status.success(), "{:?}", output);
+                assert!(output.status.success(), "{output:?}");
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                assert!(stdout.lines().any(|line| line == marker), "{stdout}");
+                // No worker is running. The host still holds the desktop open.
+                drop(Desktop::open(&wide(OsStr::new(&shared_name))).unwrap());
+
+                let (a, b) =
+                    tokio::join!(worker_fixture(Input::Piped), worker_fixture(Input::Piped));
+                let mut workers = [a, b];
+                // Observe both CLIs before allowing either one to exit.
+                for worker in &mut workers {
+                    let mut lines = BufReader::new(worker.stdout.as_mut().unwrap()).lines();
+                    loop {
+                        let line = lines
+                            .next_line()
+                            .await
+                            .unwrap()
+                            .expect("CLI exited before ready");
+                        if line == marker {
+                            break;
+                        }
+                    }
+                }
+                for worker in workers {
+                    let output =
+                        tokio::time::timeout(Duration::from_secs(5), worker.wait_with_output())
+                            .await
+                            .expect("another worker kept stdin open")
+                            .unwrap();
+                    assert!(output.status.success(), "{output:?}");
+                }
             }
         }
     }
 
-    #[test]
-    fn terminating_the_worker_stops_its_cli_process() {
+    #[tokio::test]
+    async fn terminating_the_worker_stops_its_cli_process() {
         match std::env::var(STAGE).as_deref() {
-            Ok("worker") => run_on_hidden_desktop(&mut fixture("cli"), false),
+            Ok("worker") => run_worker_fixture(false),
             Ok("cli") => {
                 println!("cli-pid={}", process::id());
                 io::stdout().flush().unwrap();
                 std::thread::sleep(Duration::from_secs(10));
             }
             _ => {
-                let mut worker = fixture("worker")
-                    .creation_flags(CREATE_NO_WINDOW.0)
-                    .stdout(Stdio::piped())
-                    .spawn()
-                    .unwrap();
-                let pid = BufReader::new(worker.stdout.take().unwrap())
-                    .lines()
-                    .map_while(Result::ok)
-                    .find_map(|line| line.strip_prefix("cli-pid=")?.parse::<u32>().ok())
-                    .expect("CLI fixture did not start");
+                let mut worker = worker_fixture(Input::Null).await;
+                let mut lines = BufReader::new(worker.stdout.take().unwrap()).lines();
+                let pid = loop {
+                    let line = lines
+                        .next_line()
+                        .await
+                        .unwrap()
+                        .expect("CLI fixture did not start");
+                    if let Some(pid) = line.strip_prefix("cli-pid=") {
+                        break pid.parse::<u32>().unwrap();
+                    }
+                };
                 let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }.unwrap();
                 let child = unsafe { OwnedHandle::from_raw_handle(handle.0) };
-                worker.kill().unwrap();
-                worker.wait().unwrap();
+                drop(worker);
                 let outcome = unsafe { WaitForSingleObject(HANDLE(child.as_raw_handle()), 2000) };
                 assert_eq!(outcome, WAIT_OBJECT_0, "CLI process outlived its worker");
             }
@@ -235,8 +540,9 @@ mod tests {
         use tokio::io::AsyncWriteExt;
 
         match std::env::var(STAGE).as_deref() {
-            Ok("worker") => run_on_hidden_desktop(&mut fixture("cli"), true),
+            Ok("worker") => run_worker_fixture(true),
             Ok("cli") => {
+                assert_eq!(std::env::args_os().last().unwrap(), FIXTURE_ARGUMENT);
                 let mut request = String::new();
                 io::stdin().read_line(&mut request).unwrap();
                 println!("cli={}:{}", process::id(), request.trim_end());
@@ -244,18 +550,10 @@ mod tests {
                 process::exit(7);
             }
             _ => {
-                let mut worker = tokio::process::Command::from(fixture("worker"));
-                let mut worker = worker
-                    .creation_flags(CREATE_NO_WINDOW.0)
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .kill_on_drop(true)
-                    .spawn()
-                    .unwrap();
+                let mut worker = worker_fixture(Input::Piped).await;
                 tokio::time::timeout(Duration::from_secs(5), async {
                     let pid = super::super::child_pid(&mut worker).await.unwrap();
-                    assert_ne!(Some(pid), worker.id());
+                    assert_ne!(pid, worker.id());
                     let mut stdin = worker.stdin.take().unwrap();
                     stdin.write_all(b"initialize\n").await.unwrap();
                     drop(stdin);

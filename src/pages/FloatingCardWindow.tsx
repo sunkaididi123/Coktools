@@ -82,6 +82,8 @@ import { useAntigravityLegacyInstanceStore } from '../stores/useAntigravityLegac
 import { useClaudeInstanceStore } from '../stores/useClaudeInstanceStore';
 import { useCodebuddyInstanceStore } from '../stores/useCodebuddyInstanceStore';
 import { useCodexInstanceStore } from '../stores/useCodexInstanceStore';
+import * as codexInstanceService from '../services/codexInstanceService';
+import { resolveCodexProviderBindAccountId } from '../utils/codexDeepSeekAccess';
 import { useCursorInstanceStore } from '../stores/useCursorInstanceStore';
 import { useGrokInstanceStore } from '../stores/useGrokInstanceStore';
 import { useGitHubCopilotInstanceStore } from '../stores/useGitHubCopilotInstanceStore';
@@ -109,6 +111,7 @@ import {
   getRecommendedClaudeAccount,
   getRecommendedCodebuddyAccount,
   getRecommendedCodebuddyCnAccount,
+  canSwitchCodexFromCard,
   getRecommendedCodexAccount,
   getRecommendedCursorAccount,
   getRecommendedGrokAccount,
@@ -134,10 +137,17 @@ import {
   ACCOUNTS_CHANGED_EVENT,
   ACTIVE_PLATFORM_FOCUS_EVENT,
   CURRENT_ACCOUNT_CHANGED_EVENT,
+  createThrottledFocusReconciler,
+  isAntigravityPlatformId,
+  isBackgroundAccountSyncReason,
+  matchesFloatingCardSyncPlatform,
   persistFloatingCardPlatform,
+  resolveFloatingCardSyncedViewedAccountId,
+  shouldFollowCurrentAccountPlatformSwitch,
   type AccountSyncEventPayload,
   type ActivePlatformFocusPayload,
 } from '../utils/accountSyncEvents';
+import { reconcileAntigravityActiveAccount } from '../services/accountService';
 import './FloatingCardWindow.css';
 
 const windowInstance = getCurrentWindow();
@@ -254,6 +264,7 @@ function resolveInstanceStoreApi(platformId: PlatformId): FloatingCardInstanceSt
       return useZcodeInstanceStore.getState();
     case 't3code':
       return useT3codeInstanceStore.getState();
+    case 'orca':
     case 'zed':
       return null;
   }
@@ -435,10 +446,15 @@ export function FloatingCardWindow() {
       }
     };
 
+    const triggerFocusReconcile = createThrottledFocusReconciler(() =>
+      reconcileAntigravityActiveAccount(),
+    );
+
     const bindFloatingCardContext = async () => {
       await syncFloatingCardContext();
       unlistenFocus = await listen(TauriEvent.WINDOW_FOCUS, async () => {
         await syncFloatingCardContext();
+        void triggerFocusReconcile();
       });
     };
 
@@ -502,7 +518,7 @@ export function FloatingCardWindow() {
 
   const fetchPlatformData = useCallback(async (
     platformId: PlatformId,
-    options?: { allowEmpty?: boolean },
+    options?: { allowEmpty?: boolean; fresh?: boolean },
   ) => {
     setPlatformLoading(true);
     try {
@@ -513,8 +529,15 @@ export function FloatingCardWindow() {
         case 'antigravity':
         case 'antigravity_ide': {
           await Promise.allSettled([
-            useAccountStore.getState().fetchAccounts(),
-            useAccountStore.getState().fetchCurrentAccount(platformId),
+            useAccountStore.getState().fetchAccounts({
+              background: options?.fresh,
+              fresh: options?.fresh,
+              allowEmpty: options?.allowEmpty,
+            }),
+            useAccountStore.getState().fetchCurrentAccount(platformId, {
+              fresh: options?.fresh,
+              allowEmpty: options?.allowEmpty,
+            }),
           ]);
           const groups = await getDisplayGroups();
           setDisplayGroups(groups);
@@ -612,14 +635,38 @@ export function FloatingCardWindow() {
           const payload = event.payload;
           if (
             !payload ||
-            payload.platformId !== selectedPlatform ||
+            !matchesFloatingCardSyncPlatform(payload.platformId, selectedPlatform) ||
             payload.sourceWindowLabel === currentWindowLabel
           ) {
             return;
           }
-          await fetchPlatformData(payload.platformId, {
+          const isSyncReason = isBackgroundAccountSyncReason(payload.reason);
+          await fetchPlatformData(selectedPlatform, {
             allowEmpty: payload.reason === 'delete',
+            fresh: isSyncReason || Boolean(payload.accountId),
           });
+          if (
+            !disposed &&
+            !instanceContext &&
+            isAntigravityPlatformId(selectedPlatform) &&
+            isSyncReason
+          ) {
+            const fetchedCurrentId =
+              useAccountStore.getState().currentAccountsByTarget[
+                selectedPlatform as 'antigravity' | 'antigravity_ide'
+              ]?.id ?? null;
+            const nextViewedId = resolveFloatingCardSyncedViewedAccountId(
+              payload,
+              selectedPlatform,
+              fetchedCurrentId,
+            );
+            if (nextViewedId !== undefined) {
+              setViewedAccountIds((prev) => ({
+                ...prev,
+                [selectedPlatform]: nextViewedId,
+              }));
+            }
+          }
         },
       );
 
@@ -635,17 +682,32 @@ export function FloatingCardWindow() {
           ) {
             return;
           }
-          // 主窗口在某平台切号/使用时，悬浮窗跟随到该平台（例如 Grok），不再锁死 antigravity
-          if (payload.platformId !== selectedPlatform) {
+          const matchesSelected = matchesFloatingCardSyncPlatform(payload.platformId, selectedPlatform);
+          if (!matchesSelected && !shouldFollowCurrentAccountPlatformSwitch(payload, selectedPlatform)) {
+            return;
+          }
+          let targetPlatform = selectedPlatform;
+          // 主窗口在某平台切号/使用时，悬浮窗跟随到该平台（例如 Grok），不再锁死 antigravity；
+          // 后台同步原因不打断用户当前正在查看的其它平台。
+          if (!matchesSelected) {
             if (disposed) return;
+            targetPlatform = payload.platformId;
             setSelectedPlatform(payload.platformId);
             persistFloatingCardPlatform(payload.platformId);
           }
-          await fetchPlatformData(payload.platformId);
+          await fetchPlatformData(targetPlatform, { fresh: true });
           if (disposed) return;
+          const fetchedCurrentId = isAntigravityPlatformId(targetPlatform)
+            ? useAccountStore.getState().currentAccountsByTarget[
+                targetPlatform as 'antigravity' | 'antigravity_ide'
+              ]?.id ?? null
+            : payload.accountId ?? null;
+          const resolvedViewedId = isAntigravityPlatformId(targetPlatform)
+            ? resolveFloatingCardSyncedViewedAccountId(payload, targetPlatform, fetchedCurrentId)
+            : payload.accountId ?? null;
           setViewedAccountIds((prev) => ({
             ...prev,
-            [payload.platformId]: payload.accountId ?? null,
+            [targetPlatform]: resolvedViewedId === undefined ? null : resolvedViewedId,
           }));
         },
       );
@@ -1262,6 +1324,8 @@ export function FloatingCardWindow() {
     agQuotaResetTick,
   ]);
 
+  const codexSwitchUnavailable = selectedPlatform === 'codex' && viewedAccount != null
+    && !canSwitchCodexFromCard(viewedAccount as typeof codexAccounts[number]);
   const geminiSwitchUnavailable = viewedGeminiAccount && (
     viewedGeminiAccount.pending_oauth || (!viewedGeminiAccount.has_local_snapshot && !viewedGeminiAccount.has_refresh_token)
   );
@@ -1438,13 +1502,24 @@ export function FloatingCardWindow() {
             ),
           );
         }
-        await instanceStore.updateInstance({
-          instanceId: instanceContext.instanceId,
-          bindAccountId: viewedAccount.id,
-          followLocalAccount: instanceContext.instanceId === DEFAULT_INSTANCE_ID ? false : undefined,
-        });
-        if (wasRunning) {
-          await instanceStore.startInstance(instanceContext.instanceId);
+        if (selectedPlatform === 'codex') {
+          const account = viewedAccount as typeof codexAccounts[number];
+          const bindAccountId = resolveCodexProviderBindAccountId(account);
+          if (wasRunning) {
+            await codexInstanceService.startInstance(instanceContext.instanceId, {
+              pendingSwitch: { bindAccountId },
+            });
+          } else {
+            await codexInstanceService.switchInstanceAccount(instanceContext.instanceId, bindAccountId);
+          }
+          void instanceStore.refreshInstances();
+        } else {
+          await instanceStore.updateInstance({
+            instanceId: instanceContext.instanceId,
+            bindAccountId: viewedAccount.id,
+            followLocalAccount: instanceContext.instanceId === DEFAULT_INSTANCE_ID ? false : undefined,
+          });
+          if (wasRunning) await instanceStore.startInstance(instanceContext.instanceId);
         }
         const nextContext = {
           ...instanceContext,
@@ -1953,7 +2028,7 @@ export function FloatingCardWindow() {
                 {t('floatingCard.actions.backToCurrent', '回到当前账号')}
               </button>
             ) : null}
-            {!isCurrentViewed && viewedAccount ? (
+            {!isCurrentViewed && viewedAccount && !codexSwitchUnavailable ? (
               <button
                 className="floating-card-button floating-card-button--primary"
                 type="button"

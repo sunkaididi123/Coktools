@@ -11,6 +11,7 @@ function toServer(draft: SshServerDraft): SshServer {
     codex_home: draft.codex_home?.trim() || '~/.codex',
     auth: draft.auth,
     sync_on_codex_switch: draft.sync_on_codex_switch ?? true,
+    builtin_openai_relay: draft.builtin_openai_relay ?? false,
     created_at: 0,
     updated_at: 0,
     last_sync: null,
@@ -43,8 +44,9 @@ export async function testSshServerConnection(serverId: string): Promise<string>
 
 export async function syncCurrentCodexAccountToSshServer(
   serverId: string,
+  restartFor?: string,
 ): Promise<SshCodexSyncResult> {
   return await invoke('sync_current_codex_account_to_ssh_server', {
-    serverId,
+    serverId, restartFor,
   });
 }

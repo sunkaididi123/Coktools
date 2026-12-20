@@ -4,6 +4,7 @@ import { installTauriEventCleanupGuard, subscribeTauriEvent } from "./utils/taur
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { initI18n } from "./i18n";
+import { AccountAppearanceProvider } from "./components/platform/AccountAppearanceProvider";
 import { AppRuntimeGuard } from "./components/AppRuntimeGuard";
 import { CodexProxyEngineProvider } from "./components/codex/CodexProxyEngineProvider";
 import {
@@ -15,6 +16,8 @@ import {
 import { setBootSplashStage } from "./utils/bootSplash";
 import { applyPlatformLayoutSnapshot, hydrateUiPreferences } from "./utils/uiPreferences";
 import { applyDurableUiSnapshot, hydrateDurableUiSettings } from "./utils/durableUiSettings";
+import { installAppScrollbars } from './utils/appScrollbars';
+import './styles/scrollbars.css';
 
 initErrorReporter();
 recordFrontendStage("script_loaded");
@@ -31,10 +34,14 @@ void (async () => {
 
   recordFrontendStage("react_mount_start");
   installTauriEventCleanupGuard();
+  const disposeScrollbars = installAppScrollbars();
+  import.meta.hot?.dispose(disposeScrollbars);
   ReactDOM.createRoot(rootElement).render(
     <React.StrictMode>
       <AppRuntimeGuard>
-        <CodexProxyEngineProvider><App /></CodexProxyEngineProvider>
+        <AccountAppearanceProvider>
+          <CodexProxyEngineProvider><App /></CodexProxyEngineProvider>
+        </AccountAppearanceProvider>
       </AppRuntimeGuard>
     </React.StrictMode>,
   );

@@ -310,11 +310,67 @@ fn remove_sqlite_sidecar_files(db_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Debug)]
+enum SessionVisibilityBackupError {
+    SqliteDiskFull(String),
+    Other(String),
+}
+
+impl From<String> for SessionVisibilityBackupError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl SessionVisibilityBackupError {
+    fn from_sqlite_copy(source: &Path, destination: &Path, error: rusqlite::Error) -> Self {
+        let message = format!(
+            "备份 SQLite 会话库失败 ({} -> {}): {error}",
+            source.display(),
+            destination.display()
+        );
+        if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) {
+            Self::SqliteDiskFull(message)
+        } else {
+            Self::Other(message)
+        }
+    }
+
+    fn into_message(self) -> String {
+        match self {
+            Self::SqliteDiskFull(message) | Self::Other(message) => message,
+        }
+    }
+}
+
+fn backup_launch_database(
+    source: &Connection,
+    db_path: &Path,
+    backup_path: &Path,
+    deadline: Instant,
+) -> Result<(), SessionVisibilityBackupError> {
+    use rusqlite::backup::{Backup, StepResult};
+    check_launch_maintenance_budget(Some(deadline))?;
+    let copy_error = |error| SessionVisibilityBackupError::from_sqlite_copy(db_path, backup_path, error);
+    let mut target = Connection::open(backup_path).map_err(copy_error)?;
+    // The SQLite backup API includes committed WAL pages. A raw file copy
+    // would lose them. Never publish a partial database as a usable backup.
+    let backup = Backup::new(source, &mut target).map_err(copy_error)?;
+    loop {
+        check_launch_maintenance_budget(Some(deadline))?;
+        match backup.step(128).map_err(copy_error)? {
+            StepResult::Done => return Ok(()),
+            StepResult::More => std::thread::yield_now(),
+            _ => return Err(LAUNCH_MAINTENANCE_DEFERRED.to_string().into()),
+        }
+    }
+}
+
 fn backup_sqlite_databases(
     data_dir: &Path,
     backup_dir: &Path,
     options: CodexSessionVisibilityRepairOptions,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, SessionVisibilityBackupError> {
     let mut backed_up = Vec::new();
     for db_path in sqlite_candidate_paths_for_options(data_dir, options) {
         if !db_path.exists() {
@@ -335,7 +391,11 @@ fn backup_sqlite_databases(
             )
         })?;
         connection
-            .busy_timeout(Duration::from_secs(3))
+            .busy_timeout(if options.launch_deadline.is_some() {
+                Duration::from_millis(50)
+            } else {
+                Duration::from_secs(3)
+            })
             .map_err(|error| {
                 format!(
                     "设置 SQLite 备份 busy_timeout 失败 ({}): {}",
@@ -353,17 +413,16 @@ fn backup_sqlite_databases(
                 )
             })?;
         }
-        let backup_target = backup_db_path.to_string_lossy().to_string();
-        connection
-            .execute("VACUUM main INTO ?1", [backup_target.as_str()])
-            .map_err(|error| {
-                format!(
-                    "备份 SQLite 会话库失败 ({} -> {}): {}",
-                    db_path.display(),
-                    backup_db_path.display(),
-                    error
-                )
-            })?;
+        if let Some(deadline) = options.launch_deadline {
+            backup_launch_database(&connection, &db_path, &backup_db_path, deadline)?;
+        } else {
+            let backup_target = backup_db_path.to_string_lossy().to_string();
+            connection
+                .execute("VACUUM main INTO ?1", [backup_target.as_str()])
+                .map_err(|error| {
+                    SessionVisibilityBackupError::from_sqlite_copy(&db_path, &backup_db_path, error)
+                })?;
+        }
         backed_up.push(relative.to_string_lossy().replace('\\', "/"));
     }
     Ok(backed_up)
@@ -439,14 +498,14 @@ fn backup_instance_files(
     instance_id: &str,
     target_provider: &str,
     options: CodexSessionVisibilityRepairOptions,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, SessionVisibilityBackupError> {
     let scope = modules::backup_storage::scope_for_path(data_dir);
     let backup_dir = modules::backup_storage::behavior_backup_dir(
         "codex",
         &scope,
         &format!(
             "{}{}-{}{}",
-            SESSION_VISIBILITY_REPAIR_BACKUP_PREFIX,
+            if options.automatic_quick { "backup-auto-" } else { SESSION_VISIBILITY_REPAIR_BACKUP_PREFIX },
             Utc::now().format("%Y%m%d-%H%M%S"),
             uuid::Uuid::new_v4(),
             SESSION_VISIBILITY_REPAIR_BACKUP_SUFFIX
@@ -468,10 +527,11 @@ fn backup_instance_files(
         // to restore them and can leave an entire SQLite copy on disk.
         if let Err(cleanup_error) = fs::remove_dir_all(&backup_dir) {
             if cleanup_error.kind() != std::io::ErrorKind::NotFound {
-                return Err(format!(
-                    "{error}\n清理未完成的会话修复备份失败 ({}): {cleanup_error}",
+                return Err(SessionVisibilityBackupError::Other(format!(
+                    "{}\n清理未完成的会话修复备份失败 ({}): {cleanup_error}",
+                    error.into_message(),
                     backup_dir.display()
-                ));
+                )));
             }
         }
         return Err(error);
@@ -490,7 +550,7 @@ fn write_instance_backup(
     instance_id: &str,
     target_provider: &str,
     options: CodexSessionVisibilityRepairOptions,
-) -> Result<(), String> {
+) -> Result<(), SessionVisibilityBackupError> {
     let backed_up_files: Vec<String> = Vec::new();
     let mut rollout_timestamps = Vec::new();
     let mut sqlite_backup_files = Vec::new();
@@ -514,6 +574,7 @@ fn write_instance_backup(
     if include_sqlite {
         sqlite_backup_files = backup_sqlite_databases(data_dir, backup_dir, options)?;
     }
+    check_launch_maintenance_budget(options.launch_deadline)?;
 
     let mut session_index_backup_created = false;
     if include_session_index {

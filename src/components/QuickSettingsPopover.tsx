@@ -4,7 +4,9 @@ import { isPlatformAvailable } from '../types/platform';
 import { QoderLaunchPathFields } from './QoderCnLaunchDialog';
 import { PlatformLaunchPathField } from './PlatformLaunchPathField';
 import { T3codeNativeSettingsPanel } from './t3code/T3codeNativeSettings';
+import { OrcaNativeSettingsPanel } from './orca/OrcaNativeSettings';
 import { CodexAppEnhancementSettings } from './codex/CodexAppEnhancementSettings';
+import { CodexSessionSettings } from './codex/CodexSessionSettings';
 import { resolveCodexAccountDisplayName } from "../utils/codexAccountDisplayName";
 import { CodexRefreshPlanScopeControl } from './CodexRefreshPlanScopeControl';
 import { CodexRequestPayloadSetting } from './codex/CodexRequestPayloadSetting';
@@ -74,11 +76,22 @@ import {
   loadCurrentAccountRefreshMinutesMap,
   resolveCurrentAccountRefreshDescription,
   saveCurrentAccountRefreshMinutesMap,
+  refreshLimit,
 } from '../utils/currentAccountRefresh';
 import { setClaudeQuotaDisplayRemainingEnabled } from '../utils/claudeQuotaDisplayPreference';
+import {
+  isAntigravityRefreshOptionAllowed,
+  normalizeAntigravityRefreshMinutes,
+} from '../utils/antigravityRefreshInterval';
+import {
+  hasActiveWakeupQuotaReset,
+  loadAntigravityWakeupState,
+  WAKEUP_TASKS_UPDATED,
+} from '../services/antigravityWakeupStateService';
 import type { Account } from '../types/account';
 import type {
   CodexAccount,
+  CodexAutomaticSessionRepair,
   CodexExperimentalModelDefinition,
   CodexQuickConfig,
 } from '../types/codex';
@@ -159,6 +172,7 @@ interface GeneralConfig extends AntigravityDesktopSettings {
   qoder_cn_app_path: string;
   zcode_app_path: string;
   t3code_app_path: string;
+  orca_app_path: string;
   trae_app_path: string;
   trae_solo_app_path: string;
   trae_cn_app_path: string;
@@ -184,6 +198,8 @@ interface GeneralConfig extends AntigravityDesktopSettings {
   openclaw_auth_overwrite_on_switch: boolean;
   hermes_auth_overwrite_on_switch?: boolean;
   codex_launch_on_switch: boolean;
+  codex_cli_auto_refresh_on_switch?: boolean;
+  codex_automatic_session_repair?: CodexAutomaticSessionRepair;
   codex_auto_restore_takeover_on_launch: boolean;
   antigravity_launch_on_switch: boolean;
   codex_restart_specified_app_on_switch: boolean;
@@ -195,6 +211,7 @@ interface GeneralConfig extends AntigravityDesktopSettings {
   auto_switch_antigravity_enabled?: boolean;
   auto_switch_antigravity_threshold?: number | null;
   auto_switch_enabled: boolean;
+  auto_switch_weekly_reset_first?: boolean;
   auto_switch_threshold: number;
   auto_switch_credits_enabled: boolean;
   auto_switch_credits_threshold: number;
@@ -206,6 +223,7 @@ interface GeneralConfig extends AntigravityDesktopSettings {
   auto_switch_account_scope_mode?: string;
   auto_switch_selected_account_ids?: string[];
   codex_auto_switch_enabled: boolean;
+  codex_auto_switch_while_running?: boolean;
   codex_auto_switch_primary_threshold: number;
   codex_auto_switch_secondary_threshold: number;
   codex_auto_switch_account_scope_mode?: string;
@@ -271,6 +289,7 @@ type StandardQuickSettingsType =
   | 'qoder_cn'
   | 'zcode'
   | 't3code'
+  | 'orca'
   | 'trae'
   | 'trae_solo'
   | 'trae_cn'
@@ -295,6 +314,7 @@ type AppPathTarget =
   | 'qoder_cn'
   | 'zcode'
   | 't3code'
+  | 'orca'
   | 'trae'
   | 'trae_solo'
   | 'trae_cn'
@@ -389,6 +409,8 @@ const getAppPathKeyForTarget = (target: AppPathTarget): keyof GeneralConfig => {
       return 'zcode_app_path';
     case 't3code':
       return 't3code_app_path';
+    case 'orca':
+      return 'orca_app_path';
     case 'trae':
       return 'trae_app_path';
     case 'trae_solo':
@@ -446,6 +468,8 @@ const getCurrentAccountRefreshPlatformForType = (
       return 'zcode';
     case 't3code':
       return 't3code';
+    case 'orca':
+      return null;
     case 'trae':
       return 'trae';
     case 'trae_solo':
@@ -550,6 +574,7 @@ function StandardQuickSettingsPopover({
     useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshEditing, setRefreshEditing] = useState(false);
+  const [resetWakeup, setResetWakeup] = useState<boolean | null>(null);
   const [currentAccountRefreshEditing, setCurrentAccountRefreshEditing] = useState(false);
   const [thresholdEditing, setThresholdEditing] = useState(false);
   const [creditsThresholdEditing, setCreditsThresholdEditing] = useState(false);
@@ -796,6 +821,40 @@ function StandardQuickSettingsPopover({
       setConfig(null);
     }
   }, [isOpen, loadCodexModelManagement, overviewFilterScope, type]);
+
+  useEffect(() => {
+    if (!isOpen || type !== 'antigravity') {
+      setResetWakeup(null);
+      return;
+    }
+    let revision = 0;
+    let lastKnown = false;
+    const checkResetWakeup = () => {
+      const current = ++revision;
+      // A wakeup update invalidates the previous answer immediately. Keep
+      // the control locked until the new state has been read so a transition
+      // from inactive to active cannot save an interval the scheduler will
+      // normalize behind the user's back.
+      setResetWakeup(null);
+      void loadAntigravityWakeupState().then((state) => {
+        if (current !== revision) return;
+        const active = hasActiveWakeupQuotaReset(state);
+        lastKnown = active;
+        setResetWakeup(active);
+        if (active) setRefreshEditing(false);
+      }).catch((error) => {
+        if (current !== revision) return;
+        setResetWakeup(lastKnown);
+        console.error('[QuickSettings] 检测配额重置任务失败:', error);
+      });
+    };
+    checkResetWakeup();
+    window.addEventListener(WAKEUP_TASKS_UPDATED, checkResetWakeup);
+    return () => {
+      revision++;
+      window.removeEventListener(WAKEUP_TASKS_UPDATED, checkResetWakeup);
+    };
+  }, [isOpen, type]);
 
   useEffect(() => {
     const handleFeatureUnlockChanged = (event: Event) => {
@@ -1118,6 +1177,8 @@ function StandardQuickSettingsPopover({
           return 'ZCode';
         case 't3code':
           return 'T3 Code';
+        case 'orca':
+          return 'Orca';
         case 'trae':
           return 'Trae';
         case 'trae_solo':
@@ -1286,6 +1347,7 @@ function StandardQuickSettingsPopover({
         return t('quickSettings.refreshInterval', '配额自动刷新');
       case 'zcode':
       case 't3code':
+      case 'orca':
         return t('quickSettings.refreshInterval', '配额自动刷新');
       case 'trae':
       case 'trae_solo':
@@ -1336,6 +1398,8 @@ function StandardQuickSettingsPopover({
         return config.zcode_app_path || '';
       case 't3code':
         return config.t3code_app_path || '';
+      case 'orca':
+        return config.orca_app_path || '';
       case 'trae':
         return config.trae_app_path;
       case 'trae_solo':
@@ -1385,6 +1449,8 @@ function StandardQuickSettingsPopover({
         return t('quickSettings.zcode.appPath', 'ZCode 启动路径');
       case 't3code':
         return t('settings.general.t3codeAppPath');
+      case 'orca':
+        return t('settings.general.orcaAppPath');
       case 'trae':
         return t('quickSettings.trae.appPath', 'Trae 路径');
       case 'trae_solo':
@@ -1433,6 +1499,8 @@ function StandardQuickSettingsPopover({
         return 'zcode';
       case 't3code':
         return 't3code';
+      case 'orca':
+        return 'orca';
       case 'trae':
         return 'trae';
       case 'trae_solo':
@@ -1466,7 +1534,12 @@ function StandardQuickSettingsPopover({
       defaultEnabled: false,
     } as const;
 
-  const refreshValue = config ? (config[getRefreshKey()] as number) : 10;
+  const checkingWakeup = type === 'antigravity' && resetWakeup === null;
+  const hasActiveResetWakeup = type === 'antigravity' && resetWakeup === true;
+  const refreshValue = normalizeAntigravityRefreshMinutes(
+    config ? (config[getRefreshKey()] as number) : 10,
+    hasActiveResetWakeup,
+  );
   const isPreset = refreshPresets.includes(String(refreshValue));
   const showRefreshInput = refreshEditing;
   const currentAccountRefreshPlatform = getCurrentAccountRefreshPlatformForType(type);
@@ -1557,6 +1630,9 @@ function StandardQuickSettingsPopover({
   ]);
 
   const handleRefreshSelectChange = (val: string) => {
+    if (checkingWakeup || !isAntigravityRefreshOptionAllowed(val, hasActiveResetWakeup)) {
+      return;
+    }
     if (val === 'custom') {
       setCustomRefresh(String(refreshValue > 0 ? refreshValue : 1));
       setRefreshEditing(true);
@@ -1568,9 +1644,10 @@ function StandardQuickSettingsPopover({
   };
 
   const handleCustomRefreshApply = () => {
+    if (checkingWakeup || hasActiveResetWakeup) return;
     const parsed = parseInt(customRefresh, 10);
     if (!isNaN(parsed) && parsed >= 1) {
-      saveConfig({ [getRefreshKey()]: parsed });
+      saveConfig({ [getRefreshKey()]: type === 'workbuddy' ? Math.min(parsed, refreshLimit(type)) : parsed });
       setCustomRefresh('');
       setRefreshEditing(false);
       return;
@@ -1607,7 +1684,7 @@ function StandardQuickSettingsPopover({
     }
     const parsed = parseInt(value, 10);
     if (!isNaN(parsed) && parsed >= 1) {
-      saveCurrentAccountRefresh(parsed);
+      saveCurrentAccountRefresh(Math.min(parsed, refreshLimit(currentAccountRefreshPlatform)));
     }
     setCurrentAccountCustomRefresh('');
     setCurrentAccountRefreshEditing(false);
@@ -2132,10 +2209,7 @@ function StandardQuickSettingsPopover({
                   <div className="qs-row-label">
                     <Gauge size={15} />
                     <span>
-                      {t(
-                        'settings.general.codexAppUiInjection',
-                        '显示 API 服务额度',
-                      )}
+                      {t('settings.general.codexAppUiInjection')}
                     </span>
                   </div>
                   <div className="qs-row-control">
@@ -2360,7 +2434,16 @@ function StandardQuickSettingsPopover({
                 <T3codeNativeSettingsPanel compact />
               </div>
             )}
-            {type !== 't3code' && type !== 'workbuddy_ai' && <>
+            {type === 'orca' && (
+              <div className="qs-section">
+                <div className="qs-section-header">
+                  <Settings size={15} />
+                  <span>{t('orca.nativeSettings.sectionTitle')}</span>
+                </div>
+                <OrcaNativeSettingsPanel compact />
+              </div>
+            )}
+            {type !== 't3code' && type !== 'orca' && type !== 'workbuddy_ai' && <>
             {/* ─── Refresh Interval ─── */}
             <div className="qs-section">
               <div className="qs-section-header">
@@ -2373,7 +2456,7 @@ function StandardQuickSettingsPopover({
                     <input
                       type="number"
                       min={1}
-                      max={999}
+                      max={refreshLimit(type)}
                       className="qs-select qs-select--input-mode qs-select--with-unit"
                       value={customRefresh}
                       placeholder={t('quickSettings.inputMinutes', '输入分钟数')}
@@ -2393,6 +2476,7 @@ function StandardQuickSettingsPopover({
                     className="qs-dropdown"
                     value={String(refreshValue)}
                     ariaLabel={getRefreshLabel()}
+                    disabled={checkingWakeup}
                     options={[
                       ...(!isPreset
                         ? [{ value: String(refreshValue), label: `${refreshValue} ${t('settings.general.minutes')}` }]
@@ -2403,12 +2487,18 @@ function StandardQuickSettingsPopover({
                       { value: '10', label: `10 ${t('settings.general.minutes')}` },
                       { value: '15', label: `15 ${t('settings.general.minutes')}` },
                       { value: 'custom', label: t('quickSettings.customInput', '自定义') },
-                    ]}
+                    ].map((option) => ({
+                      ...option,
+                      disabled: !isAntigravityRefreshOptionAllowed(option.value, hasActiveResetWakeup),
+                    }))}
                     onChange={handleRefreshSelectChange}
                   />
                 )}
                 {type === 'antigravity' && (
                   <div className="qs-hint">{t('settings.general.antigravityAutoRefreshDesc')}</div>
+                )}
+                {hasActiveResetWakeup && (
+                  <div className="qs-hint">{t('wakeup.format.quotaReset')} · {t('wakeup.statusEnabled')}</div>
                 )}
               </div>
             </div>
@@ -2424,7 +2514,7 @@ function StandardQuickSettingsPopover({
                     <input
                       type="number"
                       min={1}
-                      max={999}
+                      max={refreshLimit(type)}
                       className="qs-select qs-select--input-mode qs-select--with-unit"
                       value={currentAccountCustomRefresh}
                       placeholder={t('quickSettings.inputMinutes', '输入分钟数')}
@@ -2594,6 +2684,14 @@ function StandardQuickSettingsPopover({
                         '切换账号后自动启动或重启 Codex App',
                       )}
                     </div>
+                    <CodexSessionSettings
+                      variant="quick-settings"
+                      isMacOS={isMacOS}
+                      cliAutoRefresh={config.codex_cli_auto_refresh_on_switch}
+                      sessionRepair={config.codex_automatic_session_repair}
+                      onCliAutoRefreshChange={(enabled) => saveConfig({ codex_cli_auto_refresh_on_switch: enabled })}
+                      onSessionRepairChange={(mode) => saveConfig({ codex_automatic_session_repair: mode })}
+                    />
                     <div className="qs-row">
                       <div className="qs-row-label"><span>{t('settings.general.codexAutoRestoreTakeoverOnLaunch')}</span></div>
                       <div className="qs-row-control">
@@ -2670,6 +2768,19 @@ function StandardQuickSettingsPopover({
                         onClick={() => {
                           setAppLaunchCandidates([]);
                           saveConfig({ t3code_app_path: '' });
+                        }}
+                        disabled={pathDetecting || !getAppPath().trim()}
+                        title={t('common.clear', '清除')}
+                      >
+                        {t('common.clear', '清除')}
+                      </button>
+                    )}
+                    {type === 'orca' && (
+                      <button
+                        className="qs-btn"
+                        onClick={() => {
+                          setAppLaunchCandidates([]);
+                          saveConfig({ orca_app_path: '' });
                         }}
                         disabled={pathDetecting || !getAppPath().trim()}
                         title={t('common.clear', '清除')}
@@ -2932,6 +3043,7 @@ function StandardQuickSettingsPopover({
               </div>
             )}
 
+
             {/* ─── Codex: opencode sync ─── */}
             {type === 'codex' && (
               <div className="qs-section">
@@ -3133,6 +3245,25 @@ function StandardQuickSettingsPopover({
                     <div className="qs-field-group" style={{ animation: 'qsFadeUp 0.2s ease both' }}>
                       <div className="qs-row">
                         <div className="qs-row-label">
+                          <span>{t('codex.activeSwitch.enable')}</span>
+                        </div>
+                        <div className="qs-row-control">
+                          <label className="qs-switch">
+                            <input
+                              type="checkbox"
+                              aria-label={t('codex.activeSwitch.enable')}
+                              checked={config.codex_auto_switch_while_running ?? false}
+                              onChange={(e) => saveConfig({ codex_auto_switch_while_running: e.target.checked })}
+                            />
+                            <span className="qs-switch-slider"></span>
+                          </label>
+                        </div>
+                      </div>
+                      <div className="qs-hint">
+                        {t(config.codex_launch_on_switch ? 'codex.activeSwitch.hint' : 'codex.activeSwitch.needsRestart')}
+                      </div>
+                      <div className="qs-row">
+                        <div className="qs-row-label">
                           <span>
                             {t('codex.thresholds.shortCycle')} {t('quickSettings.autoSwitch.threshold', '切号阈值')}
                           </span>
@@ -3258,10 +3389,6 @@ function StandardQuickSettingsPopover({
                       </div>
 
                       <div className="qs-hint">
-                        {t(
-                          'quickSettings.autoSwitch.hint',
-                          '当任意模型配额低于阈值时，自动切换到配额最高的账号。'
-                        )}
                         <div>
                           {t('codex.thresholds.windowHint')}
                         </div>
@@ -3374,10 +3501,7 @@ function StandardQuickSettingsPopover({
                     <div className="qs-row">
                       <div className="qs-row-label">
                         <span>
-                          {t(
-                            'settings.general.antigravityDualSwitchNoRestart',
-                            '无感双通道切号（不重启）'
-                          )}
+                          {t('settings.general.antigravityDualSwitchNoRestart')}
                         </span>
                       </div>
                       <div className="qs-row-control">
@@ -3397,10 +3521,7 @@ function StandardQuickSettingsPopover({
                     </div>
 
                     <div className="qs-hint">
-                      {t(
-                        'settings.general.antigravityDualSwitchNoRestartDesc',
-                        '切号时同时执行本地落盘与扩展无感切号，不再自动重启 Antigravity IDE。'
-                      )}
+                      {t('settings.general.antigravityDualSwitchNoRestartDesc')}
                     </div>
                   </>
                 )}
@@ -3423,6 +3544,15 @@ function StandardQuickSettingsPopover({
 
                 {config.auto_switch_enabled && (
                   <div className="qs-field-group" style={{ animation: 'qsFadeUp 0.2s ease both' }}>
+                    <div className="qs-row">
+                      <div className="qs-row-label"><span>{t('common.weeklyResetSoonFirst')}</span></div>
+                      <div className="qs-row-control"><label className="qs-switch">
+                        <input type="checkbox" aria-label={t('common.weeklyResetSoonFirst')}
+                          checked={config.auto_switch_weekly_reset_first ?? false}
+                          onChange={(e) => saveConfig({ auto_switch_weekly_reset_first: e.target.checked })} />
+                        <span className="qs-switch-slider" />
+                      </label></div>
+                    </div>
                     <div className="qs-row">
                       <div className="qs-row-label">
                         <span>{t('quickSettings.autoSwitch.threshold', '切号阈值')}</span>
@@ -3704,7 +3834,7 @@ function StandardQuickSettingsPopover({
                 <div className="qs-hint">
                   {t(
                     'quickSettings.autoSwitch.hint',
-                    '命中监控的模型分组阈值时会自动切号；启用 Credits 监控后，剩余 Credits 低于阈值时也会触发。'
+                    '此开关同时适用于 Antigravity 桌面端和 Antigravity IDE。监控的模型分组剩余额度小于等于阈值时可触发自动切号。开启 Credits 监控后，剩余 Credits 小于等于其阈值时也可触发。'
                   )}
                 </div>
 
@@ -3754,7 +3884,7 @@ function StandardQuickSettingsPopover({
                 </div>
               </div>
             )}
-            {type !== 'antigravity' && type !== 'zcode' && type !== 't3code' && type !== 'workbuddy_ai' && (
+            {type !== 'antigravity' && type !== 'zcode' && type !== 't3code' && type !== 'orca' && type !== 'workbuddy_ai' && (
               <div className="qs-section qs-section--highlight">
                 <div className="qs-section-header">
                   <Zap size={15} />

@@ -83,6 +83,25 @@ pub fn update_default_settings(
     Ok(updated)
 }
 
+/// Update `default_settings.bind_account_id` only if follow-local is still disabled
+/// and another account is currently bound (checked atomically under `INSTANCE_STORE_LOCK`).
+pub(crate) fn update_default_bind_if_other(account_id: &str) -> Result<bool, String> {
+    let _lock = INSTANCE_STORE_LOCK.lock().map_err(|_| "无法获取实例锁")?;
+    let mut store = load_instance_store()?;
+    let settings = &mut store.default_settings;
+    if settings.follow_local_account
+        || !settings
+            .bind_account_id
+            .as_deref()
+            .is_some_and(|bound| bound != account_id)
+    {
+        return Ok(false);
+    }
+    settings.bind_account_id = Some(account_id.to_string());
+    save_instance_store(&store)?;
+    Ok(true)
+}
+
 pub fn get_default_user_data_dir() -> Result<PathBuf, String> {
     modules::antigravity_paths::legacy_default_user_data_dir()
 }
@@ -411,7 +430,17 @@ pub fn update_instance_after_start(
     switched_account_id: Option<String>,
 ) -> Result<InstanceProfile, String> {
     let _lock = INSTANCE_STORE_LOCK.lock().map_err(|_| "无法获取实例锁")?;
-    let mut store = load_instance_store()?;
+    save_started_instance(load_instance_store()?, instance_id, pid, switched_account_id, save_instance_store)
+}
+
+fn save_started_instance(
+    mut store: InstanceStore,
+    instance_id: &str,
+    pid: u32,
+    switched_account_id: Option<String>,
+    save: impl FnOnce(&InstanceStore) -> Result<(), String>,
+) -> Result<InstanceProfile, String> {
+    let changes_binding = switched_account_id.is_some();
     let mut updated = None;
     for instance in &mut store.instances {
         if instance.id == instance_id {
@@ -425,7 +454,11 @@ pub fn update_instance_after_start(
         }
     }
     let updated = updated.ok_or("实例不存在")?;
-    save_instance_store(&store)?;
+    if changes_binding {
+        save(&store)?;
+    } else {
+        instance_store::record_process_state(INSTANCES_FILE, save(&store));
+    }
     Ok(updated)
 }
 
@@ -441,7 +474,7 @@ pub fn update_instance_pid(instance_id: &str, pid: Option<u32>) -> Result<Instan
         }
     }
     let updated = updated.ok_or("实例不存在")?;
-    save_instance_store(&store)?;
+    instance_store::record_process_state(INSTANCES_FILE, save_instance_store(&store));
     Ok(updated)
 }
 
@@ -450,7 +483,7 @@ pub fn update_default_pid(pid: Option<u32>) -> Result<DefaultInstanceSettings, S
     let mut store = load_instance_store()?;
     store.default_settings.last_pid = pid;
     let updated = store.default_settings.clone();
-    save_instance_store(&store)?;
+    instance_store::record_process_state(INSTANCES_FILE, save_instance_store(&store));
     Ok(updated)
 }
 
@@ -463,4 +496,29 @@ pub fn clear_all_pids() -> Result<(), String> {
     }
     save_instance_store(&store)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod launch_record_tests {
+    use super::*;
+
+    #[test]
+    fn only_pid_and_time_are_optional_after_start() {
+        let store: InstanceStore = serde_json::from_value(serde_json::json!({
+            "instances": [{
+                "id": "test", "name": "test", "userDataDir": "profile", "extraArgs": "",
+                "createdAt": 1, "bindAccountId": "original"
+            }]
+        })).unwrap();
+        let read_only = |_: &InstanceStore| Err("read-only".to_string());
+        let view = save_started_instance(store.clone(), "test", 42, None, read_only).unwrap();
+        assert_eq!(view.last_pid, Some(42));
+        assert!(view.last_launched_at.is_some());
+        assert_eq!(view.bind_account_id.as_deref(), Some("original"));
+
+        let error = save_started_instance(store.clone(), "test", 42, Some("new".into()), read_only)
+            .unwrap_err();
+        assert_eq!(error, "read-only");
+        assert!(save_started_instance(store, "missing", 42, None, |_| panic!("missing instance")).is_err());
+    }
 }

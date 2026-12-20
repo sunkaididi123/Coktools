@@ -17,7 +17,7 @@
 [![GitHub release](https://img.shields.io/github/v/release/jlcodes99/cockpit-tools?style=flat)](https://github.com/jlcodes99/cockpit-tools/releases)
 [![GitHub issues](https://img.shields.io/github/issues/jlcodes99/cockpit-tools)](https://github.com/jlcodes99/cockpit-tools/issues)
 
-一款**通用的 AI IDE 账号管理工具**，目前支持 **Antigravity IDE**、**Codex**、**GitHub Copilot**、**Windsurf**、**Kiro**、**Cursor**、**Grok CLI**、**CodeBuddy**、**CodeBuddy CN**、**Qoder**、**Qoder CN**、**Trae**、**TraeWork**、**Trae CN**、**TraeWork CN**、**Zed**、**ZCode** 和 **WorkBuddy AI**，并支持多账号多实例并行运行。
+一款**通用的 AI IDE 账号管理工具**，目前支持 **Antigravity IDE**、**Codex**、**GitHub Copilot**、**Windsurf**、**Kiro**、**Cursor**、**Grok CLI**、**CodeBuddy**、**CodeBuddy CN**、**Qoder**、**Qoder CN**、**Trae**、**TraeWork**、**Trae CN**、**TraeWork CN**、**Zed**、**ZCode**、**T3 Code**、**Orca** 和 **WorkBuddy AI**，并支持多账号多实例并行运行。
 
 
 > 本工具旨在帮助用户高效管理多个 AI IDE 账号，支持一键切换、配额监控、自动唤醒与应用多开并行运行，助您充分利用不同账号的资源。
@@ -29,6 +29,8 @@
 **Gemini 桌面版**（仅 macOS）支持账号授权、额度和 AI 点数查询、切号和启动，以及账号备注的 JSON 导入和导出。
 
 **T3 Code**：在统一列表中管理已接入的提供方账号，添加、移除或设置默认账号，并查看真实订阅与剩余额度。启动 T3 Code 后，可在聊天输入框查看当前账号的额度。
+
+**Orca**：支持默认实例 9 个受支持平台的账号关联（含本地 Codex API 服务）、工作区与运行参数管理、账号代理同步、本机 Orca Codex / Claude Code 配置导入，以及本地 Token 用量统计和仪表盘 / 托盘配额展示。
 
 **语言**：支持 18 种语言
 
@@ -84,6 +86,7 @@
 
 - **统一账号入口**：从账号页打开启动弹框，选择 Antigravity、Antigravity IDE 或官方 CLI（`agy`）。可以仅切号，也可以切号后启动。CLI 支持指定工作目录。
 - **共享登录**：IDE 2.6 起，默认 IDE、采用系统凭据的 App 和使用 Google 登录的 `agy` 可以共用登录凭据。旧版 IDE 使用独立的本地登录状态。
+- **CLI 独立登录**：选择账号 → Antigravity CLI → 勾选「为 CLI 使用独立登录」→「独立启动」。可在桌面端保持账号 A，同时用账号 B、C 分别运行官方 `agy`（1.5.22 起）。每个账号使用单独的主目录、配置、历史和本地登录文件，工作目录仍可自选。移入回收站时会尝试清除该账号的独立登录文件，保留历史。已运行的进程不会被强制退出。未勾选时沿用共享登录。
 - **多种导入**：支持 OAuth 授权、Refresh Token、插件同步
 - **唤醒任务**：定时唤醒 AI 模型，提前触发配额重置周期
 
@@ -122,11 +125,17 @@
 
 #### 3.1 Codex 应用多开
 
+**Windows 插件授权**　部分插件通过浏览器回到 `codex://`，Windows 可能启动默认实例。若发起连接的实例仍显示未连接，且默认实例日志出现 `pending_state_missing`，请在默认实例使用目标账号发起并完成连接。需要在独立实例访问 GitHub 时，可在该实例单独配置 GitHub MCP Server（STDIO）并完成其自身授权。这不会连接桌面版 GitHub 插件。请勿复制或转发授权回调链接。
+
 Codex 同样支持多账号多实例并行运行。比如同时打开两个 Codex，分别绑定不同账号，分别处理不同项目，互不影响。
 
 - **独立账号**：每个实例绑定不同账号并独立运行
 - **并行项目**：多实例同时处理不同任务/项目
 - **参数隔离**：支持自定义实例目录与启动参数
+- **批量续跑** 在「应用多开 → 会话续跑」选择桌面实例，启用续跑，将目标设为「停止前所有正在执行的会话」并填写提示词。通过 Cockpit 切号、重启或先停止再启动时，前后台会话会按实例分别核对。只向本次中断且未自行恢复的原会话各发送一次提示。已结束、有新回合、仍在运行或等待审批及输入的任务会跳过。
+- **运行中自动切号** 默认关闭。默认桌面实例启用自动切号和切号后启动 Codex 后，可在快捷设置开启「允许任务运行期间自动切号」。达到阈值且有可用账号时，倒计时期间可取消或选择等任务结束。此时按实际中断的会话恢复，使用已启用的续跑提示，否则使用默认提示。原有四种目标在其他操作中保持原行为。
+
+启动进度会逐条显示恢复结果。可取消尚未发送的提示，或单独重试确认未发送成功的会话。结果不确定时请先核对原会话，Cockpit 不会重发可能已送达的请求。上述功能依赖 Cockpit 启动的桌面实例，无法完整识别运行状态时不会强制自动切号。
 
 > ![Codex Instances](docs/images/codex_instances.png)
 
@@ -325,6 +334,7 @@ Grok CLI 默认实例通常直接沿用官方 `~/.grok` 目录，启动时不设
   - 系统应用数据目录下 `com.jlcodes.cockpit-tools`：宿主应用的 WebView 状态等；历史 `com.antigravity.cockpit-tools` 目录仅用于旧数据兼容导入
 - **Grok CLI 凭据不加密**：access token/refresh token 以明文 JSON 保存在本机，主要依赖操作系统账号隔离与本地文件权限保护；Unix 系统上凭据目录设为 `0700`、凭据文件设为 `0600`。脱敏导出不包含 token，不能作为登录备份
 - **WebSocket 默认仅本机访问**：监听 `127.0.0.1`，默认端口 `19528`，可在设置中关闭或改端口。
+  首选端口被占用时，备用端口也仅监听 `127.0.0.1`。WSL 插件无法通过 Windows 主机的局域网或虚拟网卡地址连接，请在 Windows 上运行插件，或使用能访问 Windows 回环地址的 WSL 网络配置。
 - **什么时候会联网**：OAuth 登录、Token 刷新、配额查询、版本更新检查等官方接口请求。
 - **macOS 隐私权限弹窗说明**：在 Cockpit Tools 中启动 Codex/agent 后，如果 agent 执行的 shell 命令访问桌面、文稿、下载、照片等受保护目录，macOS 可能会把权限请求显示为“Cockpit Tools 想要访问……”。这是因为这些命令是 Cockpit Tools 启动的子进程，系统会把权限归因到宿主应用；这不等同于 Cockpit Tools 主程序主动扫描这些目录。是否允许取决于你是否信任当前 agent 任务和它将要执行的命令；不确定时可以选择拒绝，或先把项目放在普通工作目录中运行。
 - **实用安全建议**：

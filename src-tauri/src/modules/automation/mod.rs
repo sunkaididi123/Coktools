@@ -12,6 +12,7 @@ use tokio::sync::Mutex;
 
 mod accounts;
 mod codebuddy_credits;
+pub(crate) mod workbuddy_credits;
 mod quotas;
 mod rate_limits;
 mod t3code;
@@ -496,6 +497,8 @@ async fn switch(
                 None,
                 Some(launch),
                 Some(true),
+                None,
+                None,
             ))
             .await
             .map_err(Failure::host)?;
@@ -537,7 +540,7 @@ async fn switch(
         Cursor => Box::pin(commands::cursor::inject_cursor_account(app, id)).await,
         Grok => {
             let launch_id = id.clone();
-            let message = blocking(move || commands::grok::switch_grok_account(app, id)).await?;
+            let message = commands::grok::switch_grok_account(app, id).await.map_err(Failure::host)?;
             let effect = switch_effect(platform, &message)?;
             if launch {
                 commands::grok_instance::grok_execute_instance_launch_command(
@@ -560,11 +563,10 @@ async fn switch(
             .await
         }
         CodebuddyCn => {
-            Box::pin(commands::codebuddy_cn::inject_codebuddy_cn_to_vscode(
+            Box::pin(commands::codebuddy_cn::switch_codebuddy_cn_desktop(
                 app,
                 id,
-                Some(true),
-                None,
+                commands::codebuddy_cn::DesktopSwitchSource::CockpitCli,
             ))
             .await
         }
@@ -592,7 +594,7 @@ async fn switch(
             }));
         }
         Zcode => {
-            blocking(move || commands::zcode::switch_zcode(app, id, true)).await?;
+            commands::zcode::switch_zcode(app, id, true).await.map_err(Failure::host)?;
             return Ok(launch_effect("client_started"));
         }
         Trae | TraeSolo | TraeCn | TraeSoloCn => {

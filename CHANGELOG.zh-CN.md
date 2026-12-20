@@ -10,23 +10,266 @@
 
 ## [Unreleased]
 
+## [1.6.3] - 2026-12-19
+
+### 新增
+
+- **Antigravity** 开启「切号时保留窗口」后，切换已运行的共享登录桌面端或 IDE 默认实例时，会尝试只重载目标客户端的后台服务。无法确认重载成功时提示手动重启。
+- **Codex API 服务** 支持通过 `/v1/images/generations` 提交参考图和遮罩，支持标注图的原生图片服务还可以接收 `markup`。
+- **Antigravity** 在 macOS 和 Windows 上新增脱敏切号日志，可按同一次操作追踪授权刷新、凭据写入和客户端启动结果。权限预设无法应用时，日志会区分策略限制和沙箱支持情况。
+- **Antigravity** 可在通用设置或快捷设置中开启「仅通过 agy 查询额度」，默认关闭。开启后不再回退旧接口，查询失败保留上次额度，未返回套餐时保留上次已知套餐。
+- **Codex** 支持按实例设置切号续跑时每个会话的就绪等待上限，可选 25 秒（默认）、60 秒或 120 秒。
+- **Codex API 服务** 自动调度时，同优先级、同套餐且剩余额度相同的付费账号优先使用较早到期的订阅。
+- **WorkBuddy AI** 支持手动签到、定时自动签到和查看签到记录。手动与自动签到同时触发时，同一账号只发送一次签到请求。
+
+### 修复
+
+- **Windows 版 Codex** 修复新版商店包中 ChatGPT 和 Skydive 共用一个程序文件，导致默认实例和多开实例无法启动的问题。
+- **Antigravity** 默认 CLI 和 Orca 原生登录切号时同步更新当前统一登录凭据，避免桌面端仍读取旧账号。独立 CLI 继续使用自己的账号。
+- **Codex API 服务** 分开显示 Chat 的进度说明与最终回答，保留多段回答间的分隔。修复工具返回的 JSON 文本被误认为图片的问题，兼容要求工具消息只能包含文本的 Chat 服务。
+- **Codex API 服务** 上游仅返回推理内容时会报告空回答并保留用量。模型列表支持条件请求，减少账号轮换引起的重复下载。
+- **Codex API 服务** 修复纯文本中转账号导致同名模型无法粘贴图片的问题。有可用的识图订阅账号时保留图片输入。禁用生图后会移除文本请求中的保留生图函数，保留其他工具和附件。
+- **Gemini 和 WorkBuddy** 续接 Codex 会话时支持更长的工具描述，减少因描述过长导致的请求失败。
+- **Codex** 修复 Windows 进程号被复用时旧锁可能阻止切号的问题。占用提示不再显示本地路径或误报另一个安装环境。
+- **Antigravity（macOS 和 Windows）** 修复系统凭据读取超时或强制使用文件存储时，切号和导入可能读取旧账号的问题。Windows 多开实例会读写各自的统一登录文件，不影响主账号。
+- **Antigravity** 个人授权和刷新优先使用本机桌面版本。切号会回读系统凭据，失败时回滚本次写入的桌面和 CLI 文件，并保护已识别的其他 OAuth 客户端凭据。
+- 经典侧栏展开和收起时，图标、文字与主内容区的移动更平滑，支持系统的减少动态效果设置。
+- **Codex** 修复退出登录后切号时 SSH 自动连接设置未生效的问题。恢复可匹配的 SSH 项目分组和缺失的本地会话置顶顺序，保留已清空的置顶列表。
+- **Codex API 服务** 修复定时任务历史导致原账号额度耗尽后无法切换到备用账号的问题。
+- **WorkBuddy 和 CodeBuddy 中国版** 恢复工具栏批量模型探测，可选择已勾选账号、当前账号或全部账号。
+- 插件 WebSocket 的首选端口和备用端口均只接受本机连接。WSL 插件需能访问 Windows 回环地址。
+- Google 授权会在账号保存后才显示成功，手动回调失败后可以重新尝试。
+- Windows 启动过程中重复打开应用时不再重复创建主窗口。新版 WorkBuddy AI 切号时能正确找到读取密钥的程序。
+- Linux 托盘图标不再受其他 Tauri 应用退出影响。AppImage 启动系统终端时会排除随包附带的动态库路径。
+- WorkBuddy 不再将内部压缩摘要显示为回答。Gemini 子代理中断后收到同一轮追加消息时，可在历史匹配后继续执行。ACP 中断时保留已收到的用量。
+- 修复 MiniMax Code 签到请求签名问题，避免签到结果不明时重复提交。
+- Codex 旧刷新请求不再覆盖新的重置额度。Antigravity 启用额度重置唤醒后，快捷设置和通用设置显示一致的刷新间隔。
+- **Codex** 保留 GPT-6.3 Astra 的真实模型 ID，自动修复旧供应商目录中的错误别名，避免编辑账号、同步供应商或解除 OAuth 绑定后直连请求发往错误模型。
+- **Antigravity** 改进统一登录凭据的读写与切号校验。外部工具切换共享账号后，账号列表和浮窗会同步更新。连续切号时，Orca 会按最新选择同步。
+- **Codex** 修复部分新版桌面端不显示 Fast 菜单的问题。重写未变化的登录凭据时保留登录信息，避免旧凭据在重复读取后覆盖当前登录。
+- **Codex API 服务** 兼容流式响应中为空的函数调用，减少长对话和图片编辑重试时的内存复制。过载日志会区分上游错误状态与重试提示。
+- 隐藏主窗口时，暂停 Codex API 状态和账号用量的定时界面刷新，后台服务继续运行。
+- **Codex API 服务** 中，当前对话指定的账号被移出该 API Key 的账号池后，下一条消息或定时任务会恢复自动选择，在授权范围内使用支持当前模型的其他可用账号。
+
+## [1.6.2] - 2026-12-15
+
+### 新增
+
+- 首次进入各平台的账号总览时，即使已有账号也会自动显示一次**新手引导**，依次标出添加账号、选择登录方式和切换或启动的位置。点击加号旁的问号可重看，也可从使用手册继续各平台的引导或关闭自动引导。
+- Windows 上编辑 **Codex 独立实例** 时，可复制专属 WSL 命令，在 WSL 终端单独登录并使用隔离的 CLI 会话目录。桌面端的 WSL 连接保持原样。 [#3705](https://github.com/jlcodes99/cockpit-tools/issues/3705)
+- **Antigravity CLI** 可使用所选账号独立启动，多账号可并行使用，各自保留配置和历史记录，不改变桌面端和默认 CLI 的登录。 [#3686](https://github.com/jlcodes99/cockpit-tools/pull/3686)
+- **Codex API 服务** 新增升级检查脚本，可提前检查旧数据库是否需要重建，并在启动后确认本地模型接口已就绪。 [#3696](https://github.com/jlcodes99/cockpit-tools/pull/3696)
+
+### 变更
+
+- 开启**后台自动更新**后，下载进度在侧边栏显示。需要弹窗提醒时，下载完成后才提示重启。 [#3700](https://github.com/jlcodes99/cockpit-tools/issues/3700)
+- **Antigravity 桌面端**切号时会说明「仅切号」和「切换并启动」对已打开客户端的影响，并提示项目列表为空时核对账号和实例。 [#3698](https://github.com/jlcodes99/cockpit-tools/issues/3698) [#3704](https://github.com/jlcodes99/cockpit-tools/issues/3704)
+- **Codex** 新对话可在「额度与用量」中预选账号，首条消息就会使用所选账号。
+- 补充 **Codex API 服务** 的 Responses 流式响应 ID 说明，解释输出开始前切换上游时如何处理新的创建事件。 [#3684](https://github.com/jlcodes99/cockpit-tools/issues/3684)
+
+### 修复
+
+- **Codex 自动快速修复**成功后，每个实例在后台保留最近 3 份可识别的自动修复备份。备份管理单列会话修复占用和可清理空间，专用清理操作保留手动备份和来源不明的旧备份。 [#3711](https://github.com/jlcodes99/cockpit-tools/issues/3711)
+- 修复更新下载地址中的签名、校验或网络关键词干扰自动重试判断的问题。 [#3712](https://github.com/jlcodes99/cockpit-tools/pull/3712)
+- Codex 仅展示 Antigravity 和 WorkBuddy 模型实际提供的推理档位。切换到 Orchestrator 等无可选档位的模型时，旧对话保留的推理档位不再导致发送失败。
+- Mihomo 就绪后，代理管理空列表会提示添加代理，不再要求重复安装。优化了新手引导中自动引导开关的文字换行。
+- **Codex 接入 Antigravity 或 WorkBuddy** 时，API 服务和独立实例会保留各账号、各模型实测的上下文窗口，避免重启后因历史记录变旧而回落到默认窗口，导致切换模型时过早压缩。
+- **Codex** 长对话压缩遇到历史不匹配时，WorkBuddy 和 Antigravity 可用已配对的历史恢复摘要。切回 GPT 时，已完成的原生工具调用不再阻断新提问，工具参数和结果不会一并转发。 [#3699](https://github.com/jlcodes99/cockpit-tools/issues/3699)
+- **Antigravity** 收到明确的服务条款停用错误时，即使仍能查到剩余额度，账号列表也会标明异常。 [#3701](https://github.com/jlcodes99/cockpit-tools/issues/3701)
+- 修复 **2FA** 备份 JSON 和迁移二维码 SVG 在桌面端选择保存位置后导出失败的问题。 [#3707](https://github.com/jlcodes99/cockpit-tools/issues/3707)
+- 修复 Windows 上部分 **Codex** 会话重新打开后无法复制到其他实例的问题。 [#3706](https://github.com/jlcodes99/cockpit-tools/issues/3706) [#3708](https://github.com/jlcodes99/cockpit-tools/pull/3708)
+- **Codex** 多实例同步会跳过内容相同的会话，必要时只更新索引，避免重复备份和复制。 [#3709](https://github.com/jlcodes99/cockpit-tools/pull/3709)
+- 主窗口隐藏或最小化时暂停滚动条扫描，释放排队等待扫描的旧页面元素，恢复窗口时再刷新。 [#3702](https://github.com/jlcodes99/cockpit-tools/issues/3702) [#3703](https://github.com/jlcodes99/cockpit-tools/pull/3703)
+- 修复 **Codex 使用 Antigravity** 时定时任务启动即报错、同一对话手动续聊也失败的问题。即使两条消息之间插入了工具声明，手动续聊也不会再次触发未响应的定时消息。旧响应失效时，带工具声明的新提问仍可继续。
+- **在 Codex 中使用 WorkBuddy 或 Antigravity** 时，切换模型后可继续使用带加密标记的协作工具和 Codex 的 `functions.exec` 工具。遇到不兼容的工具声明时，错误提示会标明相关工具和字段。 [#3697](https://github.com/jlcodes99/cockpit-tools/issues/3697)
+- 修复 **Codex** 通过桌面桥接恢复历史会话时，部分请求仍沿用上一家供应商已移除的模型，导致模型显示为“自定义”的问题。 [#3666](https://github.com/jlcodes99/cockpit-tools/issues/3666)
+- **Codex API 服务** 在找不到兼容的备用账号时，会说明当前协议不支持的能力。上游已明确拒绝工具时，保留原始错误和出错字段。 [#3627](https://github.com/jlcodes99/cockpit-tools/issues/3627)
+- **Antigravity 在 Codex 中读取截图** 时，单个工具返回的文字和多张图片会一起交给模型，减少每步操作后等待补图的时间。设备操作优先使用 Codex 提供的工具。
+- **在 Codex 中使用 Antigravity** 时，完全访问模式下的项目操作也由 Codex 执行。文件读取、搜索、编辑和命令执行可在聊天中展开查看。专属实例和本机 API 服务均沿用当前对话的权限设置。
+- **Codex 输出速度** 修复了 WorkBuddy 和 Antigravity 多次调用工具后速度虚高的问题。整轮用量按各段生成时间合计计算，旧记录缺少对应计时时不再计入速度。
+- **Codex 接入 Antigravity 和 WorkBuddy** 时，生成阶段按配置的流空闲超时等待，计划有变化时重新计时。长时间没有可见输出时显示等待状态，CLI 意外断开与响应超时分别提示。 [#3691](https://github.com/jlcodes99/cockpit-tools/issues/3691)
+- 修复 **Windows** 上 WebView2 浏览器进程异常退出后，重新打开主窗口仍然黑屏的问题。 [#3695](https://github.com/jlcodes99/cockpit-tools/pull/3695) [#3694](https://github.com/jlcodes99/cockpit-tools/issues/3694)
+- 修复 **代理管理** 测速时选到 UDP 不可用的端口，导致代理内核启动超时的问题。 [#3689](https://github.com/jlcodes99/cockpit-tools/pull/3689) [#3688](https://github.com/jlcodes99/cockpit-tools/issues/3688)
+- 改善 **Claude Desktop** 额度静默刷新时部分请求返回 403 的问题。 [#3692](https://github.com/jlcodes99/cockpit-tools/pull/3692)
+- 修复 **Codex API 服务** 将上游无有效输出、无用量且未说明原因的中断误报为非流式成功空回复的问题。 [#3685](https://github.com/jlcodes99/cockpit-tools/issues/3685)
+- **Codex 请求详情** 在最后一次上游尝试与网关最终错误不一致时，分别显示两者的状态和错误码。 [#3693](https://github.com/jlcodes99/cockpit-tools/issues/3693)
+- **Codex SSH 同步** 不再因已结束的报错会话一直等待空闲，其他会话仍在运行时继续等待。 [#3687](https://github.com/jlcodes99/cockpit-tools/pull/3687)
+
+## [1.6.1] - 2026-12-14
+
+### 新增
+
+- **Codex** 可选择在任务进行时自动切号，倒计时期间可取消或改为等待空闲。可批量续跑本次切换中断的任务，并查看每个会话的恢复结果。默认关闭。 [#3664](https://github.com/jlcodes99/cockpit-tools/pull/3664) [#3662](https://github.com/jlcodes99/cockpit-tools/issues/3662)
+- **Antigravity 自动切号和 Codex API 服务** 新增周额度更早重置的账号优先策略。 [#3648](https://github.com/jlcodes99/cockpit-tools/issues/3648)
+- **Codex** 账号测智和唤醒预设新增 GPT-6.3 Astra。 [#3673](https://github.com/jlcodes99/cockpit-tools/issues/3673)
+
+### 变更
+
+- **Antigravity** 加快大量账号的排序速度。 [#3678](https://github.com/jlcodes99/cockpit-tools/pull/3678)
+- **Antigravity** 会话用量的活跃热力图增加月份标记与键盘导航。 [#3679](https://github.com/jlcodes99/cockpit-tools/pull/3679)
+- **WorkBuddy** 配额自动刷新和当前账号刷新间隔上限延长至 7 天。 [#3669](https://github.com/jlcodes99/cockpit-tools/issues/3669)
+- **Codex 中的 WorkBuddy 和 Antigravity** 在处理多步骤任务时，会主动说明计划并汇报阶段性进展。简单问题或明确要求只给结果时直接回答。API 服务和专属实例均支持。
+
+### 修复
+
+- 修复 **WorkBuddy** 查看工具返回的图片时上下文用量可能异常增长的问题。 [#3682](https://github.com/jlcodes99/cockpit-tools/issues/3682)
+- 修复 **Antigravity** 无法直接查看部分工具截图的问题。
+- 改善 **Antigravity** 多步任务的上下文用量显示，减少续聊时沿用旧统计的情况。 [#3680](https://github.com/jlcodes99/cockpit-tools/issues/3680)
+- 修复工具将整数参数以字符串返回时，**WorkBuddy 和 Antigravity** 可能中断当前对话的问题。
+- 修复 **Codex** 向 WorkBuddy 和 Antigravity 的子智能体派发跨模型任务时可能收到 400 错误的问题。 [#3681](https://github.com/jlcodes99/cockpit-tools/issues/3681)
+- 修复 **WorkBuddy 和 Antigravity** 可能拒绝带正则表达式或 URI 约束的工具定义的问题。 [#3667](https://github.com/jlcodes99/cockpit-tools/issues/3667)
+- 修复 **T3 Code** 直连第三方 Responses 供应商时可能发送错误模型名的问题。 [#3674](https://github.com/jlcodes99/cockpit-tools/issues/3674)
+- 改进 **Codex** 切换供应商后历史会话的模型选择。 [#3666](https://github.com/jlcodes99/cockpit-tools/issues/3666)
+- 改善 **Codex** 切号后本地项目分组的恢复。 [#3671](https://github.com/jlcodes99/cockpit-tools/issues/3671)
+- 修复 macOS 上部分新版 **Codex** 客户端主进程识别失败的问题。 [#3663](https://github.com/jlcodes99/cockpit-tools/pull/3663) [#3659](https://github.com/jlcodes99/cockpit-tools/issues/3659) [#3658](https://github.com/jlcodes99/cockpit-tools/issues/3658)
+- 修复 **Codex** 账号分组变更后人数和筛选结果未及时刷新的问题。 [#3670](https://github.com/jlcodes99/cockpit-tools/pull/3670)
+- 修复 **Antigravity** 旧配额记录混用五小时与周额度的问题。 [#3676](https://github.com/jlcodes99/cockpit-tools/pull/3676)
+- 修复 **Antigravity** 在 Gemini 4 Neon 周额度重置后可能漏唤醒的问题。 [#3660](https://github.com/jlcodes99/cockpit-tools/pull/3660)
+- 修复 **Antigravity** 会话用量同步后旧数据覆盖新结果的问题。 [#3677](https://github.com/jlcodes99/cockpit-tools/pull/3677)
+- 改善 macOS 登录恢复时的启动流畅度。 [#3626](https://github.com/jlcodes99/cockpit-tools/pull/3626)
+- 修复开发模式下通用设置自动保存失效的问题。 [#3665](https://github.com/jlcodes99/cockpit-tools/pull/3665)
+- 修复 **2FA 验证码** 在部分参数无效时仍使用默认值生成验证码的问题。 [#3612](https://github.com/jlcodes99/cockpit-tools/pull/3612)
+- **Windows** 通过 `.cmd` 或 `.bat` 启动 Antigravity CLI 时，刷新额度会重新检测 CLI 版本，避免升级后仍使用旧版本信息。 [#3643](https://github.com/jlcodes99/cockpit-tools/pull/3643)
+- 修复 **Codex** 通过供应商网关使用 GPT-6.3 Astra 等模型时，上下文窗口可能缩至 128,000 并过早触发压缩的问题。
+- **Codex** 拉取第三方 Chat 和 Responses 模型列表时会识别供应商声明的工具搜索能力。当某个模型的所有可用路由都支持工具搜索时，自动恢复按需加载工具。
+- 修复 **WorkBuddy 和 Antigravity** 在 Codex 中将搜索到的工具误判为未知工具、导致对话中断的问题。
+- 修复 **WorkBuddy** 在 Codex 中为子智能体指定模型时，可能导致整批并行任务被拒绝、续聊报 409 的问题。
+- 修复 **API 服务** 重启后，Codex 中的 WorkBuddy 和 Antigravity 模型可能丢失原有工具配置、选中不支持的推理档位的问题。
+
+## [1.6.0] - 2026-12-14
+
+### 新增
+
+- **Codex 桌面端和 CLI 可直接使用 Antigravity 账号或 WorkBuddy 个人账号**。默认实例和多开实例均支持，无需开启全局 API 服务。
+- **切换平台后可在原对话中继续**。在 WorkBuddy 和 Antigravity 之间切换时，新模型会收到当前任务、近期回复和工具执行摘要，也可按需查阅原对话。同平台换号时优先恢复原会话。
+- **Codex API 服务的共享账号池支持 Antigravity**。使用 Native Rust 模式时，可从 Codex 账号卡片直接添加 Antigravity 和 WorkBuddy 账号，也可手动添加符合条件的 Free 账号。
+- **集中管理 MCP 服务和技能**。可对比多个客户端和实例的配置，批量启用服务或安装技能。同步前能查看同名配置的差异，以及哪些实例共用技能目录。
+- **技能导入**支持本地目录、ZIP、技能市场和公开 GitHub 仓库。保存 MCP 或技能变更后，Cockpit 会通知已连接的 Codex 桌面端和 CLI 刷新配置，并提示哪些客户端需要手动刷新或新建会话。
+- **新增 GPT-6.3 Astra 和 MiniMax-M4**。Codex 提供 Astra 模型和 API 价格。Claude Code 和 Codex 的国内版、国际版 MiniMax 预设均支持 M4，Codex 还支持向 M4 发送图片。 [#3573](https://github.com/jlcodes99/cockpit-tools/pull/3573)
+- **按会话选号**。在桌面端「额度与用量」中查看上次使用的账号，为当前对话指定本地 Native Rust 账号池中的账号，或恢复自动选择。指定账号不可用时会提示，其他对话不受影响。
+- **WorkBuddy 和 Antigravity 跟随当前 Codex 对话的权限设置**，专属实例和 API 服务均支持。审批模式下，文件和终端操作交由 Codex 处理。确认完全访问权限后，Antigravity 可直接在项目中执行工具。
+- **Codex 桌面增强**在输入框底栏显示启动、换号、切换平台和恢复会话的进度及等待时间，提示不会写入对话。回复开始后显示当前账号的额度或积分，并在有数据时显示输出速度和缓存命中率。选择 Antigravity 模型时可查看该模型的 5 小时和每周余量。
+- **启动预览**可为每个实例选择显示的模型。使用 WorkBuddy 或 Antigravity 时，还可分别设置思考档位、OAuth 登录、生图来源和 CLI 项目目录。
+- **外部客户端换号提示**可按 API Key 关闭或选择详细程度。可只显示原因，也可显示脱敏邮箱和最近额度。选择完整模式后，密钥持有人还能看到完整邮箱、套餐和重置时间。
+- **账号分组**支持拖动顶部的自定义标签调整顺序。CodeBuddy、WorkBuddy 和 Gemini 等平台统一了标签筛选和分组开关。 [#3607](https://github.com/jlcodes99/cockpit-tools/pull/3607)
+- **ZCode 4.x** 支持导入和切换通过中国区登录的 Z.ai 账号。未返回余额时不再显示为零。 [#3614](https://github.com/jlcodes99/cockpit-tools/pull/3614)
+- **环境检测**会在添加服务成员、启动实例或对话时指出缺少或无法启动的客户端。可下载 WorkBuddy、一键安装 Antigravity CLI，或修改路径后重新检测。其他可用平台仍可正常使用。
+
+### 变更
+
+- **新版账号界面默认开启**。各平台统一了顶部页签、左上角平台切换菜单、工具栏和账号卡片。在「设置 → 通用」关闭「新版账号界面」即可恢复经典样式。 [#3633](https://github.com/jlcodes99/cockpit-tools/pull/3633)
+- **Antigravity 账号卡片**按模型并排显示 5 小时和每周余量，刷新或切换时间移到备注旁。窄窗口下常用设置可自动换行。
+- **自动选号**优先沿用原账号。WorkBuddy 或 Antigravity 在回复开始前遇到额度耗尽、限流或授权失效时，服务可改用同平台支持当前模型的其他可用账号。专属实例只使用绑定账号。
+- **性能优化**减少了首屏加载、列表滚动和多实例运行时的资源占用。隐藏窗口后，日志、实例列表和 Codex 用量等页面暂停刷新。大型会话统计占用更少内存，重扫未完成时保留上次结果。 [#3570](https://github.com/jlcodes99/cockpit-tools/pull/3570) [#3586](https://github.com/jlcodes99/cockpit-tools/pull/3586) [#3609](https://github.com/jlcodes99/cockpit-tools/pull/3609) [#3616](https://github.com/jlcodes99/cockpit-tools/pull/3616) [#3595](https://github.com/jlcodes99/cockpit-tools/pull/3595)
+- **多个实例可同时启动**，每个实例单独显示启动进度。启动 CLI 会保留已打开的桌面窗口，快捷启动沿用所选账号和项目目录。客户端启动后可单独取消会话续跑。
+- **SSH 同步**可在桌面端未启动时刷新受支持的 Linux 远端服务。远端有任务时可等待完成，或手动中断并重启。面板分别显示配置写入和远端账号确认结果。 [#3636](https://github.com/jlcodes99/cockpit-tools/pull/3636)
+- **直连 ChatGPT 的实例**会自动添加新发布的官方模型，保留默认模型和自定义设置。手动删除的模型不会重新出现。修复了桌面端升级后 API Key 和 API 服务实例无法选择 Fast 的问题。 [#3617](https://github.com/jlcodes99/cockpit-tools/issues/3617)
+- **「额度与用量」**可刷新绑定账号的额度。使用本机 API 服务时，底栏在选号前显示账号池的总积分或平均额度，请求成功后显示实际账号的额度。估算的上下文用量以 ≈ 标注。
+- **请求详情**显示实际账号、Token 用量、上下文占用和积分消耗。即使关闭正文记录，也可查看每次尝试的请求大小和推理档位，区分 Persistent 和 `disabled`。可单独清除当前会话的账号偏好。 [#3594](https://github.com/jlcodes99/cockpit-tools/pull/3594) [#3625](https://github.com/jlcodes99/cockpit-tools/issues/3625)
+- **服务启停和实例切换**分开操作。取消切换会保留原有绑定和模型路由。修改超时只影响新请求，服务繁忙时更换端口或访问范围会保留原连接，稍后可重试。
+- **密钥与隐私**支持停用最后一个客户端 Key，停用后仅可查询自身状态。页面沿用账号总览的邮箱隐藏设置，离开后自动隐藏密钥。发往模型供应商的请求会移除 Cloudflare Access 认证头。 [#3635](https://github.com/jlcodes99/cockpit-tools/pull/3635)
+- **账号池管理**可在批量添加时先保存可用成员，单独查看失败账号。恢复账号时保留原有分池和密钥分配。个别账号或历史统计暂时读不到时，服务仍可启动，统计不完整时会提示。
+- **批量导入**会在后台刷新额度，已保存的账号可先查看。WorkBuddy、CodeBuddy、CodeBuddy CN 和 MiniMax Code 的 JSON 导入显示进度。Antigravity 和 Claude 遇到错误记录会继续导入，并列出失败原因。
+- **Antigravity Token 统计**默认汇总多个 T3 Code 账号的本地会话，去除重复记录并补齐漏计的用量。指定目录后只统计该目录。 [#3602](https://github.com/jlcodes99/cockpit-tools/pull/3602) [#3622](https://github.com/jlcodes99/cockpit-tools/pull/3622)
+- **Codex 用量趋势**用实线显示各时段的 Token 用量，用虚线显示累计值。Codex 和 Antigravity 的会话用量、Antigravity 和 Cursor 的额度历史都会在本地跨日后自动更新。 [#3582](https://github.com/jlcodes99/cockpit-tools/pull/3582) [#3591](https://github.com/jlcodes99/cockpit-tools/pull/3591) [#3615](https://github.com/jlcodes99/cockpit-tools/pull/3615)
+- **订阅套餐**在账号总览、分组、实例、启动预览和仪表盘中统一显示。Codex API 服务、T3 Code、Orca 和 macOS 菜单也能区分 Antigravity 的 ULTRA 5X 和 ULTRA 20X。
+- **存储管理**可按目录查看空间占用，按平台预览闲置实例和残留文件。清理 WorkBuddy 和 Antigravity 的 Codex 会话缓存时可保留续聊记录。使用中的会话会跳过，闲置 30 天的会话缓存和恢复记录会自动清理，Codex 原始对话仍保留。
+- **日志查看器**可收起为悬浮按钮，跨页面保留筛选条件和阅读位置。切换文件后不会显示或复制上一个文件的内容，预览截断时会提示。 [#3585](https://github.com/jlcodes99/cockpit-tools/pull/3585)
+- **经典侧边栏**展开时，底部工具分两列排列，MCP 和技能位于首行，为平台列表留出更多空间。
+- **启动 Antigravity** 时，若缺少桌面登录权限，可按提示重新授权或继续启动。代理管理中可按邮箱识别账号。一键安装支持解压后超过 256 MiB 的新版 CLI。 [#3587](https://github.com/jlcodes99/cockpit-tools/pull/3587) [#3577](https://github.com/jlcodes99/cockpit-tools/issues/3577) [#3628](https://github.com/jlcodes99/cockpit-tools/issues/3628)
+- **WorkBuddy 和 CodeBuddy CN** 可从账号卡片或列表行单独探测模型。CodeBuddy 和 CodeBuddy CN 登录失效后每隔一小时重试自动刷新，仍可随时手动刷新。
+- **Linux 和 WSL 更新**区分等待系统授权和正在安装，授权失败时可查看手动安装命令。 [#3654](https://github.com/jlcodes99/cockpit-tools/pull/3654)
+
+### 修复
+
+- **工具调用和续聊**更稳定。WorkBuddy 和 Antigravity 可按需查找工具，执行期间也能接收补充消息。上下文压缩、对话回退或会话失效后，Cockpit 会尝试恢复对话，避免重复执行已确认完成的操作。
+- **重新授权后**会继续使用选定的账号、实例和启动方式。切号时，保存新登录信息前取消会保留原账号和模型路由，保存后取消启动则保留新账号。修复了旧授权窗口关闭时中断新登录的问题。 [#3647](https://github.com/jlcodes99/cockpit-tools/issues/3647)
+- **自动切号和续跑**适配新版 Codex 桌面端，减少切号一直等待或切号后无法继续任务的情况。超时提示会说明是客户端未连接，还是最后一轮消息尚未确认。 [#3650](https://github.com/jlcodes99/cockpit-tools/issues/3650) [#3651](https://github.com/jlcodes99/cockpit-tools/issues/3651) [#3649](https://github.com/jlcodes99/cockpit-tools/issues/3649)
+- **Antigravity 2.40** 中受影响的桌面窗口已恢复汉化、布局设置和额度胶囊。Windows 主实例启用统一登录后，切号会同步并校验新账号的登录信息。 [#3640](https://github.com/jlcodes99/cockpit-tools/pull/3640) [#3656](https://github.com/jlcodes99/cockpit-tools/pull/3656)
+- **WorkBuddy 国内版**升级到 5.13.0 后，切号不再显示旧账号，各实例可独立保持登录。新版积分包可在 CLI、MCP 和网页报表中查看，汇总数据不全时会按明细计算剩余积分。 [#3604](https://github.com/jlcodes99/cockpit-tools/issues/3604)
+- **Windows** 修复最小化到托盘后主窗口可能无响应的问题，减少后台刷新账号时的 PowerShell 启动和 Antigravity 查询额度时反复出现的忙碌光标。 [#3644](https://github.com/jlcodes99/cockpit-tools/pull/3644) [#3630](https://github.com/jlcodes99/cockpit-tools/issues/3630)
+- 修复了**定时或手动唤醒 Codex** 时应用可能意外退出的问题。 [#3642](https://github.com/jlcodes99/cockpit-tools/pull/3642)
+- 修复了 **DeepSeek 长对话**因请求过大而无法自动压缩或手动执行 `/compact` 的问题。通过 WebSocket 可停止回复后继续提问，流式生图也能接收较大的图片。
+- **账号导入**会区分不同企业或地区的账号，减少误合并和覆盖其他账号登录信息的情况。Codex 批量导入可合并标签，批量删除标签后可单独重试失败的账号。
+- **额度刷新**时，个别账号查询失败会保留上次余额并提示，其他账号继续刷新。WorkBuddy、CodeBuddy、CodeBuddy CN、Cursor、Kiro 和 Trae 在切号或退出后不会被旧会话的刷新结果覆盖。
+- **切号前检查代理**，减少因目标代理不可用而关闭原窗口或更改登录状态的情况，适用于 Cursor、Kiro、GitHub Copilot、CodeBuddy、Windsurf、Trae、Zed、ZCode 和 MiniMax Code。
+- **Antigravity 自动切号和唤醒**可识别仅提供分组额度的账号。实时刷新期间仍会检查切号条件，仅有 5 小时额度时也能在重置后按指定模型唤醒。设置中注明适用客户端和触发阈值。 [#3599](https://github.com/jlcodes99/cockpit-tools/issues/3599) [#3597](https://github.com/jlcodes99/cockpit-tools/pull/3597) [#3645](https://github.com/jlcodes99/cockpit-tools/pull/3645)
+- **加速档位**在客户端未指定速度时沿用 API 服务设置。GPT-6.3 Astra 在兼容槽位中可选 Persistent。若上游在执行前明确拒绝该选项，服务可移除该参数，用同一账号重试一次，并在详情中说明原因。 [#3621](https://github.com/jlcodes99/cockpit-tools/pull/3621) [#3652](https://github.com/jlcodes99/cockpit-tools/pull/3652) [#3631](https://github.com/jlcodes99/cockpit-tools/pull/3631)
+- **自动选择账号或生图来源**时，如果首次发送前凭据刷新失败，可改用其他符合条件的账号或来源。
+- **2FA 验证码**导入和保存时保留算法、位数和刷新周期，复制时重新计算当前验证码。Google 迁移二维码支持 SHA1、SHA256、SHA512 的 6 位或 8 位验证码，周期为 30 秒。其他周期可使用 JSON 备份。 [#3600](https://github.com/jlcodes99/cockpit-tools/issues/3600)
+- **Claude Desktop** 修复 Windows 商店版更新后找不到应用、部分 Cookie 无法导入和额度刷新等待过久的问题。Claude Gateway 更换密钥或地址后不再显示旧余额。 [#3578](https://github.com/jlcodes99/cockpit-tools/pull/3578) [#3592](https://github.com/jlcodes99/cockpit-tools/pull/3592) [#3593](https://github.com/jlcodes99/cockpit-tools/pull/3593)
+- **Trae 和 Trae CN** 修复首次 OAuth 登录成功后，模型请求仍因设备信息不匹配而报 4011 或 429 的问题。切号后可先启动客户端，再刷新套餐和用量。 [#3608](https://github.com/jlcodes99/cockpit-tools/pull/3608)
+- **T3 Code** 关闭聊天额度胶囊后仍可刷新供应商模型。用量筛选只列出当前目录的供应商，切回原目录时恢复之前的选择。 [#3569](https://github.com/jlcodes99/cockpit-tools/pull/3569)
+- **快捷设置**可控制是否自动修复会话可见性，macOS 上还可设置切号后自动刷新 CLI。仅运行多开实例时，默认账号也能正常刷新登录凭据。
+- **CodeBuddy 和 Qoder** 的多开实例不再因总览筛选而误报绑定账号不存在。
+- **macOS 和 Linux** 修复了取消 Antigravity CLI 检测或直接启动 Orca 后可能残留后台进程的问题。macOS 上，Cockpit 数据目录使用软链接时，Codex 多开实例也能执行本地工具。 [#3638](https://github.com/jlcodes99/cockpit-tools/issues/3638)
+- **实例清理**可删除含只读文件的闲置实例目录和上次未删完的临时目录。清理过期备份失败时，已完成的备份仍会记录保存时间并可上传 WebDAV。
+- **Gemini 配额**在卡片、列表、详情和仪表盘中区分用量未知和已用 0%。未知时显示「—」，已用 0% 时显示空进度条。
+- **键盘操作**时，输入法选词不再误提交分组名，弹框和列表操作后能正确恢复焦点。安装更新时按 Esc 不会误关进度窗口。 [#3596](https://github.com/jlcodes99/cockpit-tools/pull/3596) [#3581](https://github.com/jlcodes99/cockpit-tools/pull/3581) [#3590](https://github.com/jlcodes99/cockpit-tools/pull/3590) [#3610](https://github.com/jlcodes99/cockpit-tools/pull/3610) [#3613](https://github.com/jlcodes99/cockpit-tools/pull/3613)
+- **仪表盘卡片**收起后不再留下空白。从代理诊断或设置返回时会保留所选平台。
+
+## [1.5.10] - 2026-12-09
+
+### 新增
+
+- **新增 Orca 平台**。可在 Cockpit 关联 Orca 默认实例的受支持账号，管理工作区和运行参数，查看本地 Token 用量及账号配额。受支持的账号沿用其代理设置，CodeBuddy 登录失效时会直接提示。支持导入 Orca 本地的 Codex 和 Claude Code 账号，在仪表盘与系统托盘查看配额。使用 Codex OAuth 账号时，可将 Orca 的默认 Codex 供应商切换为 OpenAI，或通过独立配置查看原生 ChatGPT 额度并保留现有登录。账号或运行参数同步失败时会显示原因。 [#3504](https://github.com/jlcodes99/cockpit-tools/issues/3504) [#3424](https://github.com/jlcodes99/cockpit-tools/issues/3424) [#3368](https://github.com/jlcodes99/cockpit-tools/issues/3368)
+- **账号回收站**支持按账号名或邮箱搜索，并按订阅套餐筛选，适用于 Codex、Antigravity 和 Gemini Desktop。
+- **Antigravity Token 用量**新增配额容量校准，可按账号、套餐或重置周期估算 5 小时及每周配额的总量和剩余 Token。费用估算按使用时间采用对应的官方 API 价格。仪表盘新增 14 天 Pro 配额覆盖预测，可按日查看需求、可覆盖 Token、重置时间和各账号分担，并在时段结束或额度读数过期时更新。 [#3550](https://github.com/jlcodes99/cockpit-tools/pull/3550) [#3499](https://github.com/jlcodes99/cockpit-tools/pull/3499) [#3523](https://github.com/jlcodes99/cockpit-tools/pull/3523) [#3496](https://github.com/jlcodes99/cockpit-tools/issues/3496)
+- **CodeBuddy 与 CodeBuddy CN** 的 CLI 启动弹框新增「终端跟随账号」选项。开启后，在 Windows PowerShell 或 macOS、Linux 的 zsh 和 bash 中运行 `codebuddy`，即可使用 Cockpit 当前选中的账号。 [#3483](https://github.com/jlcodes99/cockpit-tools/pull/3483)
+- **Codex 模型测智**支持固定自定义题目，重新选择「自定义」或重启应用后可恢复已固定的题目。 [#3493](https://github.com/jlcodes99/cockpit-tools/issues/3493)
+- **供应商预设**新增适用于 Codex、Claude Code 和 Claude Desktop 的 Impact Relay、TopxAI、RuAPI、Infer by Flow7 和 Brocoding。 [#3507](https://github.com/jlcodes99/cockpit-tools/pull/3507) [#3543](https://github.com/jlcodes99/cockpit-tools/pull/3543) [#3534](https://github.com/jlcodes99/cockpit-tools/pull/3534) [#3533](https://github.com/jlcodes99/cockpit-tools/pull/3533) [#3526](https://github.com/jlcodes99/cockpit-tools/pull/3526)
+- **Antigravity 唤醒任务**可设置普通配额重置唤醒的最小冷却间隔，默认 10 分钟。 [#3525](https://github.com/jlcodes99/cockpit-tools/pull/3525) [#3501](https://github.com/jlcodes99/cockpit-tools/issues/3501)
+
+### 变更
+
+- **账号代理**统一在对应平台或「代理管理」配置。T3 Code 会沿用受支持账号的代理设置，T3 Code 启动 Qoder 国际版时也会应用对应账号的代理。「代理管理 → 账号配置」的平台图标显示在名称左边。
+- **账号卡片**统一底部操作的排列顺序，空间不足时按钮按顺序换行，适用于 Codex API 服务等受影响的卡片。
+- **列表、菜单和弹框**使用自动隐藏的悬浮滚动条。出现滚动条时内容宽度保持稳定，拖动授权浏览器选择器、账号筛选或账号操作菜单的滚动条时，菜单保持打开。 [#3370](https://github.com/jlcodes99/cockpit-tools/pull/3370)
+
+### 修复
+
+- **Antigravity** 在 Claude 额度分组出现新额度窗口时仍遵循自动切号的 Claude 监控开关。Windows 桌面端使用共享登录时，如果无法确认旧进程已退出，Cockpit 会保存新凭据并提示关闭后重新打开桌面端。 [#3552](https://github.com/jlcodes99/cockpit-tools/issues/3552)
+- **Windows 主窗口**最小化或隐藏到托盘后，使用 WebView2 的低内存目标，恢复时切回正常目标。启用定时额度刷新时，从关闭确认弹框选择留在托盘也会继续刷新。 [#3555](https://github.com/jlcodes99/cockpit-tools/issues/3555)
+- **CodeBuddy CN** 从 Cockpit CLI 切换桌面账号后，已打开的账号总览会更新「当前」标记。 [#3554](https://github.com/jlcodes99/cockpit-tools/pull/3554)
+- **Antigravity 用量**按记录发生时的本地时间归类，修正夏令时导致的日期偏差。 [#3541](https://github.com/jlcodes99/cockpit-tools/pull/3541)
+- **T3 Code 用量**切换实例或日期后，所选提供方缺失时回到「所有提供方」。按 T3 目录筛选时正确区分 POSIX 路径大小写。 [#3549](https://github.com/jlcodes99/cockpit-tools/pull/3549) [#3540](https://github.com/jlcodes99/cockpit-tools/pull/3540)
+- **T3 Code 的 Antigravity 模型**在刷新中断或超时后显示失败并支持直接重试。Antigravity 额度查询遇到 Google 连接中断时显示具体原因，并可查看 agy 版本、路径和代理来源。
+- **Antigravity 额度**刷新成功后直接显示最新额度和时间，失败时保留上次结果并显示失败提示，地区资格不符时会单独提示。账号代理选「跟随」时，额度刷新可使用 Cockpit 的统一代理。同一账号的 `agy` 刷新会复用安装标识，减少因反复识别为新安装而触发的验证提示。 [#3544](https://github.com/jlcodes99/cockpit-tools/issues/3544) [#3545](https://github.com/jlcodes99/cockpit-tools/pull/3545) [#3564](https://github.com/jlcodes99/cockpit-tools/issues/3564)
+- **Antigravity 账号总览**通过 CLI 安装引导可一键安装超过 160 MiB 的官方安装包。紧凑卡片按账号实际可用的额度池展示 5 小时和每周余量，图例随可用额度池更新。 [#3488](https://github.com/jlcodes99/cockpit-tools/issues/3488) [#3536](https://github.com/jlcodes99/cockpit-tools/pull/3536)
+- **Antigravity Token 用量**只统计一次分支会话继承的历史消息，修正用量和估算费用重复计算。 [#3560](https://github.com/jlcodes99/cockpit-tools/pull/3560)
+- **Antigravity 唤醒任务**在配额重置时只唤醒符合条件的账号和模型，保留暂时不可见的已保存目标，并正确执行跨午夜时段的任务。 [#3535](https://github.com/jlcodes99/cockpit-tools/pull/3535) [#3537](https://github.com/jlcodes99/cockpit-tools/pull/3537) [#3538](https://github.com/jlcodes99/cockpit-tools/pull/3538)
+- **Windows 版 Antigravity**修复从 Cockpit 启动桌面主实例时与任务栏固定快捷方式重复显示图标的问题，并减少后台刷新额度导致的长时间切窗卡顿。 [#3532](https://github.com/jlcodes99/cockpit-tools/issues/3532) [#3542](https://github.com/jlcodes99/cockpit-tools/pull/3542) [#3567](https://github.com/jlcodes99/cockpit-tools/pull/3567)
+- **CodeBuddy** 在国内版、国际版账号列表及 T3 Code 中明确提示「登录已失效」，并标记上次成功取得的积分。
+- **WorkBuddy** 意外登出后切换账号，可以继续带入本地会话和工作空间。 [#3562](https://github.com/jlcodes99/cockpit-tools/pull/3562)
+- **代理资源**修复自建组合策略在多个节点分别可以启动、组合检测却超时的问题。 [#3566](https://github.com/jlcodes99/cockpit-tools/pull/3566)
+- **Codex API 服务**在混合账号池中修复 WorkBuddy 等候选账号导致的误报授权失败，并在发送前拒绝某个候选时尝试其他支持同一模型的账号。原对话账号额度耗尽时，WebSocket 重连可在可用备选账号上继续完整对话。 [#3510](https://github.com/jlcodes99/cockpit-tools/issues/3510) [#3516](https://github.com/jlcodes99/cockpit-tools/pull/3516) [#3547](https://github.com/jlcodes99/cockpit-tools/pull/3547) [#3513](https://github.com/jlcodes99/cockpit-tools/pull/3513)
+- **Codex SSH 同步**可针对服务器启用「兼容旧会话」，切换到兼容的第三方供应商后可继续已有远端对话。也修复远端旧登录覆盖新登录、以及绑定 OAuth 的 API Key 账号重连时误报账号不匹配的问题。 [#3503](https://github.com/jlcodes99/cockpit-tools/pull/3503) [#3522](https://github.com/jlcodes99/cockpit-tools/pull/3522) [#3491](https://github.com/jlcodes99/cockpit-tools/issues/3491) [#3495](https://github.com/jlcodes99/cockpit-tools/issues/3495)
+- **Codex 启动与切号**在会话库备份空间不足时仍可启动，并在进度中提示暂缓自动修复。切号或停用本地 API 服务会恢复原有连接设置并保留自定义端点。macOS 从界面重启 Codex 后，Homebrew 等路径里的 MCP 命令仍可正常找到。 [#3524](https://github.com/jlcodes99/cockpit-tools/pull/3524) [#3512](https://github.com/jlcodes99/cockpit-tools/issues/3512) [#3521](https://github.com/jlcodes99/cockpit-tools/pull/3521)
+- **Codex 统计**在所选范围缺少定价时标记参考费用不可用，并提示缺价范围。用量趋势修复峰值后的曲线越界，配额历史会自动推进日期范围，并保留配额读数消失或恢复的变化。 [#3508](https://github.com/jlcodes99/cockpit-tools/pull/3508) [#3514](https://github.com/jlcodes99/cockpit-tools/pull/3514) [#3520](https://github.com/jlcodes99/cockpit-tools/pull/3520) [#3517](https://github.com/jlcodes99/cockpit-tools/pull/3517)
+- **T3 Code** 使用本地 Codex API 服务时，可按 Codex 账号代理读取工作区信息，重启时也会等待正在进行的代理同步。24 小时用量图保留无用量的时段，悬停可查看日期和时区。 [#3494](https://github.com/jlcodes99/cockpit-tools/pull/3494) [#3506](https://github.com/jlcodes99/cockpit-tools/pull/3506)
+- **Cursor** 正确显示 Grok Build 合并订阅套餐，包括 `Plus`、`Premium`。 [#3489](https://github.com/jlcodes99/cockpit-tools/pull/3489)
+- **macOS 状态栏菜单**在其他应用全屏时也能打开原生额度浮窗。 [#3530](https://github.com/jlcodes99/cockpit-tools/pull/3530)
+- **设置与账号导出**连续修改设置或离开页面时保留最新保存结果。重新打开导出弹框后，当前所选账号和保存路径不会被上一次导出覆盖。Codex 快捷设置显示对应的自动切号阈值说明。 [#3515](https://github.com/jlcodes99/cockpit-tools/pull/3515) [#3509](https://github.com/jlcodes99/cockpit-tools/pull/3509) [#3528](https://github.com/jlcodes99/cockpit-tools/pull/3528)
+- **账号列表与弹框**正确显示部分选中状态，改善账号筛选、回收站和关闭确认的键盘焦点，并保留中文等输入法的候选词确认和取消行为。 [#3505](https://github.com/jlcodes99/cockpit-tools/pull/3505) [#3539](https://github.com/jlcodes99/cockpit-tools/pull/3539) [#3527](https://github.com/jlcodes99/cockpit-tools/pull/3527) [#3519](https://github.com/jlcodes99/cockpit-tools/pull/3519) [#3518](https://github.com/jlcodes99/cockpit-tools/pull/3518)
+
 ## [1.5.9] - 2026-12-05
 
 ### 新增
 
-- **macOS 版 Codex** 支持使用客户端原代理设置、按账号保存代理变量，以及从 Cockpit Tools 启动前检查出口国家。
+- **macOS 版 Codex** 的账号代理弹框支持使用客户端原代理设置、按账号保存代理环境变量，以及从 Cockpit Tools 启动前检查出口国家。使用 macOS 系统代理时，检查会遵循针对目标地址的代理例外和 PAC 规则。
 
 ### 变更
 
-- **Antigravity** 添加账号弹框中的「开始 OAuth 授权」和「我已授权，继续」上下排列，各占整行，浏览器选择位于开始授权按钮右侧。
+- **Antigravity** 添加账号弹框将授权链接放在操作按钮上方。「开始 OAuth 授权」和「我已授权，继续」各占一行，浏览器选择位于开始授权按钮右侧。手动粘贴回调地址后，可在对应输入框旁单独确认。
 - **Antigravity** 授权后保存账号和备注即可显示添加成功。配额在后台刷新，完成后自动更新账号卡片。
 - **Antigravity** 可关闭账号总览里的常用功能，并在右上角快速设置或通用设置中重新打开。
 - **Antigravity** 账号套餐标识将 Google AI Ultra 两档显示为 `ULTRA 5X` 和 `ULTRA 20X`。
-- **Windows 版 Antigravity** 账号总览与 macOS 对齐，去掉「在用账号」表格、实例用号标记及配额旁的费用估算。账号列表和多开账号选择器采用相同的排序规则。桌面副实例可在「应用多开」页选择和启动。 [#3486](https://github.com/jlcodes99/cockpit-tools/issues/3486)
+- **Windows 版 Antigravity** 账号总览与 macOS 对齐，去掉「在用账号」表格、实例用号标记及配额旁的费用估算。账号列表和多开账号选择器采用相同的排序规则。
+- **Antigravity** 账号总览和仪表盘的「切号并启动」弹框统一为桌面主实例、IDE 和 CLI 的入口。桌面副实例在「应用多开」页选择账号和启动。 [#3486](https://github.com/jlcodes99/cockpit-tools/issues/3486)
 
 ### 修复
 
-- **Antigravity** 在 `agy` 返回配额但缺少套餐信息时查询实际套餐，修复 Google AI Ultra 5x 等账号的套餐标识显示为横线的问题。 [#3487](https://github.com/jlcodes99/cockpit-tools/issues/3487)
+- **Antigravity** 在 `agy` 返回配额但缺少套餐信息时，通过该账号配置的出口查询实际订阅，优先使用有效的付费套餐。这样可以显示 Google AI Ultra 5x 等账号的正确套餐标识，并保留已返回的配额。 [#3487](https://github.com/jlcodes99/cockpit-tools/issues/3487)
 
 ## [1.5.8] - 2026-12-05
 

@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { AccountGuide, EmptyGuide } from '../../components/account-guide/AccountGuide';
+import { AccountCard } from '../../components/platform/AccountAppearance';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ChevronDown,
   CircleAlert,
@@ -22,7 +24,8 @@ import {
 import { useTranslation } from 'react-i18next';
 import { AccountLastUsed } from '../../components/AccountLastUsed';
 import { AccountOverviewToolbar } from '../../components/AccountOverviewToolbar';
-import { AccountRecycleBinModal } from '../../components/AccountRecycleBinModal';
+import { AccountRecycleBinButton, AccountRecycleBinModal } from '../../components/AccountRecycleBinModal';
+import { AccountTagFilterDropdown } from '../../components/AccountTagFilterDropdown';
 import { AccountSelectionToolbar } from '../../components/AccountSelectionToolbar';
 import { ProviderAccountProxyButton } from '../../components/codex/ProviderAccountProxyButton';
 import { GeminiAccountDetailModal, GeminiAccountDialog } from '../../components/gemini/GeminiAccountDetailModal';
@@ -35,7 +38,6 @@ import { PlatformOverviewTabsHeader } from '../../components/platform/PlatformOv
 import { QuickSettingsPopover } from '../../components/QuickSettingsPopover';
 import { ResponsiveDisclosure } from '../../components/ResponsiveDisclosure';
 import { TagEditModal } from '../../components/TagEditModal';
-import { useDropdownPanelPlacement } from '../../hooks/useDropdownPanelPlacement';
 import {
   buildGeminiAccountPresentation,
   getGeminiAccountIdentity,
@@ -123,13 +125,6 @@ export function GeminiAccountsOverviewView({ controller }: { controller: GeminiA
   const { grouping, prefs, setPreference, pagination, dialog, setDialog } = controller;
 
   const [isFlowNoticeCollapsed, setIsFlowNoticeCollapsed] = useState<boolean>(readFlowNoticeCollapsed);
-  const [showTagFilter, setShowTagFilter] = useState(false);
-  const tagFilterRef = useRef<HTMLDivElement | null>(null);
-  const {
-    panelRef: tagFilterPanelRef,
-    panelPlacement: tagFilterPanelPlacement,
-    scrollContainerStyle: tagFilterScrollStyle,
-  } = useDropdownPanelPlacement(tagFilterRef, showTagFilter, controller.tags.length);
 
   useEffect(() => {
     try {
@@ -138,19 +133,6 @@ export function GeminiAccountsOverviewView({ controller }: { controller: GeminiA
       // ignore storage errors
     }
   }, [isFlowNoticeCollapsed]);
-
-  useEffect(() => {
-    if (!showTagFilter) return;
-    const onPointerDown = (event: MouseEvent) => {
-      if (tagFilterRef.current?.contains(event.target as Node)) return;
-      setShowTagFilter(false);
-    };
-    const timer = window.setTimeout(() => document.addEventListener('mousedown', onPointerDown), 0);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener('mousedown', onPointerDown);
-    };
-  }, [showTagFilter]);
 
   const closeDialog = () => setDialog(null);
   const dialogAccount = dialog && 'accountId' in dialog
@@ -180,18 +162,7 @@ export function GeminiAccountsOverviewView({ controller }: { controller: GeminiA
     }));
   }, [controller.planCounts, t]);
 
-  const recycleBinButton = (
-    <button
-      type="button"
-      className="btn btn-secondary account-overview-recycle"
-      title={t('common.recycleBin.title')}
-      aria-label={t('common.recycleBin.title')}
-      onClick={() => setDialog({ kind: 'recycle' })}
-    >
-      <Trash2 size={14} />
-      <span>{t('common.recycleBin.title')}</span>
-    </button>
-  );
+  const recycleBinButton = <AccountRecycleBinButton onOpen={() => setDialog({ kind: 'recycle' })} />;
 
   const resolveGroupLabel = (tag: string) => (
     tag === GEMINI_NO_TAG ? t('accounts.untagged') : controller.mask(tag)
@@ -228,7 +199,7 @@ export function GeminiAccountsOverviewView({ controller }: { controller: GeminiA
     const authorize = () => setDialog({ kind: 'add', target: account });
 
     return (
-      <div
+      <AccountCard
         key={groupKey ? `${groupKey}-${account.id}` : account.id}
         className={`ghcp-account-card ${isCurrent ? 'current' : ''} ${isSelected ? 'selected' : ''}`}
         aria-busy={busy}
@@ -308,7 +279,7 @@ export function GeminiAccountsOverviewView({ controller }: { controller: GeminiA
             <button
               type="button"
               className={`card-action-btn ${!usesAccountPicker && !isCurrent ? 'success' : ''}`}
-              onClick={() => void (usesAccountPicker ? controller.openAccountPicker(account.id) : controller.switchAccount(account.id))}
+              data-guide-use={account.id} onClick={() => void (usesAccountPicker ? controller.openAccountPicker(account.id) : controller.switchAccount(account.id))}
               disabled={switchDisabled}
               title={switchLabel}
               aria-label={switchLabel}
@@ -368,7 +339,7 @@ export function GeminiAccountsOverviewView({ controller }: { controller: GeminiA
             </ResponsiveDisclosure>
           </div>
         </div>
-      </div>
+      </AccountCard>
     );
   };
 
@@ -460,7 +431,7 @@ export function GeminiAccountsOverviewView({ controller }: { controller: GeminiA
             <button
               type="button"
               className={`action-btn ${!usesAccountPicker && !isCurrent ? 'success' : ''}`}
-              onClick={() => void (usesAccountPicker ? controller.openAccountPicker(account.id) : controller.switchAccount(account.id))}
+              data-guide-use={account.id} onClick={() => void (usesAccountPicker ? controller.openAccountPicker(account.id) : controller.switchAccount(account.id))}
               disabled={switchDisabled}
               title={switchLabel}
               aria-label={switchLabel}
@@ -627,77 +598,21 @@ export function GeminiAccountsOverviewView({ controller }: { controller: GeminiA
               onToggleValue={controller.togglePlanFilter}
               onClear={() => setPreference('plans', [])}
             />
-            <div className="tag-filter" ref={tagFilterRef}>
-              <button
-                type="button"
-                className={`tag-filter-btn ${prefs.tags.length > 0 ? 'active' : ''}`}
-                onClick={() => setShowTagFilter((prev) => !prev)}
-              >
-                <Tag size={14} />
-                {prefs.tags.length > 0
-                  ? `${t('accounts.filterTagsCount')}(${prefs.tags.length})`
-                  : t('accounts.filterTags')}
-              </button>
-              {showTagFilter && (
-                <div
-                  ref={tagFilterPanelRef}
-                  className={`tag-filter-panel ${tagFilterPanelPlacement === 'top' ? 'open-top' : ''}`}
-                >
-                  {controller.tags.length === 0 ? (
-                    <div className="tag-filter-empty">{t('accounts.noAvailableTags')}</div>
-                  ) : (
-                    <>
-                      <div className="tag-filter-header">
-                        <label className="group-toggle">
-                          <input
-                            type="checkbox"
-                            checked={prefs.groupByTag}
-                            onChange={() => setPreference('groupByTag', !prefs.groupByTag)}
-                          />{' '}
-                          {t('accounts.groupByTag')}
-                        </label>
-                      </div>
-                      <div className="tag-filter-list" style={tagFilterScrollStyle}>
-                        {controller.tags.map((tag) => (
-                          <label key={tag} className="tag-filter-item">
-                            <input
-                              type="checkbox"
-                              checked={prefs.tags.includes(tag)}
-                              onChange={() => controller.toggleTagFilter(tag)}
-                            />
-                            <span>{controller.mask(tag)}</span>
-                          </label>
-                        ))}
-                      </div>
-                      <div className="tag-filter-actions">
-                        <button
-                          type="button"
-                          className="tag-filter-action-btn"
-                          disabled={controller.tags.every((tag) => prefs.tags.includes(tag))}
-                          onClick={() => setPreference('tags', [...controller.tags])}
-                        >
-                          {t('common.selectAll')}
-                        </button>
-                        {prefs.tags.length > 0 && (
-                          <button
-                            type="button"
-                            className="tag-filter-clear"
-                            onClick={() => setPreference('tags', [])}
-                          >
-                            {t('common.shared.clear')}
-                          </button>
-                        )}
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
+            <AccountTagFilterDropdown
+              availableTags={controller.tags}
+              selectedTags={prefs.tags}
+              formatTag={controller.mask}
+              onToggleTag={controller.toggleTagFilter}
+              onSelectAll={() => setPreference('tags', [...controller.tags])}
+              onClear={() => setPreference('tags', [])}
+              groupByTag={prefs.groupByTag}
+              onToggleGroupByTag={(enabled) => setPreference('groupByTag', enabled)}
+            />
           </ResponsiveDisclosure>
         </div>
 
         <div className="toolbar-right">
-          <button
+          <button data-guide-add
             type="button"
             className="btn btn-primary icon-only"
             onClick={() => setDialog({ kind: 'add' })}
@@ -706,6 +621,9 @@ export function GeminiAccountsOverviewView({ controller }: { controller: GeminiA
           >
             <Plus size={14} />
           </button>
+          <AccountGuide platform="gemini_desktop" ready={controller.hasLoadedAccounts && !controller.error}
+            accounts={controller.accounts} currentId={controller.currentAccountId} items={controller.filtered} pagination={pagination}
+            open={dialog?.kind === 'add'} close={closeDialog} picker={usesAccountPicker} />
           {usesAccountPicker && (
             <button type="button" className="btn btn-secondary icon-only"
               onClick={() => void controller.openAccountPicker()}
@@ -745,6 +663,7 @@ export function GeminiAccountsOverviewView({ controller }: { controller: GeminiA
         <AccountSelectionToolbar
           selectedCount={controller.selectedIds.length}
           allSelected={controller.allPaginatedSelected}
+          hasSelectedInScope={controller.paginatedIds.some((id) => controller.selected.has(id))}
           disabled={controller.paginatedIds.length === 0}
           onToggleSelectAll={controller.toggleSelectAllPage}
           onClearSelection={controller.clearSelection}
@@ -798,6 +717,7 @@ export function GeminiAccountsOverviewView({ controller }: { controller: GeminiA
               <Plus size={16} />
               {t('common.shared.addAccount')}
             </button>
+            <EmptyGuide platform="gemini_desktop" />
             {recycleBinButton}
           </div>
         </div>

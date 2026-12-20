@@ -47,8 +47,11 @@ pub mod jetbrains;
 pub mod instance_storage_cleanup;
 pub mod kiro;
 pub mod kiro_instance;
+#[cfg(target_os = "linux")]
+mod linux_terminal;
 pub mod logs;
 pub mod oauth;
+pub mod orca;
 pub mod provider_current;
 pub mod qoder;
 pub mod qoder_cn;
@@ -81,3 +84,5 @@ pub mod codex_capability_fallback;
 pub mod codex_multi_agent;
 
 pub mod codex_proxy_country;
+
+pub mod client_extensions;

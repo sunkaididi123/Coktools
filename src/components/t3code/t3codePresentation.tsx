@@ -4,9 +4,9 @@ import { Database } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { CodexAccountPlanBadge } from '../codex/CodexAccountPlanBadge';
 import type { Account } from '../../types/account';
-import { getClaudePlanBadge, getClaudePlanBadgeClass, type ClaudeAccount } from '../../types/claude';
+import type { ClaudeAccount } from '../../types/claude';
 import type { CodexAccount } from '../../types/codex';
-import { resolveQoderPlanBadgeClass } from '../../types/qoder';
+import { getPlatformPlanBadge, getSnapshotPlanBadge } from '../../presentation/platformPlanBadge';
 import type {
   T3CodeAntigravityQuotaGroup,
   T3CodeBindableAccountView,
@@ -15,7 +15,7 @@ import type {
   T3CodeProviderRuntimeView,
   T3CodeQuotaWindowView,
 } from '../../types/t3code';
-import { formatResetTimeDisplay, getAntigravityTierBadge } from '../../utils/account';
+import { formatResetTimeDisplay } from '../../utils/account';
 import {
   formatCodexProviderQuota,
   type CodexProviderQuotaDisplay,
@@ -32,6 +32,7 @@ export interface T3codeResolvedRowStatus {
   title?: string;
   needsRestart: boolean;
   pathTarget?: PlatformLaunchPathTarget;
+  canRetryModels?: boolean;
 }
 
 export function getT3codeRuntimePathTarget(driver: T3CodeDriverKind): PlatformLaunchPathTarget | undefined {
@@ -118,11 +119,15 @@ export function formatT3codeQuotaWindow(
   if (window.id === 'credits') label = t('accounts.credits.label');
   if (driver === 'codex' && (window.id === 'weekly' || window.label === '7d')) label = 'Weekly';
   if (window.remainingAmount != null) {
-    return { label, value: quotaAmountFormat.format(window.remainingAmount), percent: undefined };
+    const value = window.id.startsWith('acp:')
+      ? window.remainingAmount.toLocaleString(undefined, { maximumFractionDigits: 2 })
+      : quotaAmountFormat.format(window.remainingAmount);
+    return { label, value, percent: undefined };
   }
   const remaining = Math.max(0, Math.round(window.remainingPercent));
   const percent = allowQuotaOverflow ? remaining : Math.min(100, remaining);
-  return { label, value: `${percent}%`, percent };
+  const value = window.id.startsWith('acp:') ? t('codex.localAccess.quotaPool.average', { value: percent }) : `${percent}%`;
+  return { label, value, percent };
 }
 
 export function comparePrimaryQuota(left: T3CodeQuotaWindowView[], right: T3CodeQuotaWindowView[]) {
@@ -276,12 +281,29 @@ export function resolveProviderRowStatus(
       pathTarget,
     };
   }
+  if (t3Running && instance.modelRefreshError) {
+    return {
+      tone: 'warning',
+      text: t('t3code.providerWorkspace.modelRefreshFailed'),
+      title: instance.modelRefreshError,
+      needsRestart: false,
+      canRetryModels: true,
+    };
+  }
+  const antigravity = instance.driver === 'antigravity';
+  const unverified: T3codeResolvedRowStatus = {
+    tone: 'warning',
+    text: t('t3code.providerWorkspace.modelsUnverified'),
+    needsRestart: false,
+    canRetryModels: true,
+  };
   const bootTime = t3StartedAt ? Date.parse(t3StartedAt) : undefined;
   const boundAt = instance.boundUpdatedAt;
   const bindingSinceBoot = Boolean(boundAt && (bootTime === undefined || !Number.isFinite(bootTime) || boundAt * 1000 >= bootTime));
   if (t3Running && instance.bindingAppliedLive &&
       (runtime?.source === 'staged' || (runtime && isRuntimeOlderThanBinding(runtime, instance.boundUpdatedAt)))) {
-    return { tone: 'pending', text: t('t3code.providerWorkspace.runtimePending'), needsRestart: false };
+    return antigravity ? unverified :
+      { tone: 'pending', text: t('t3code.providerWorkspace.runtimePending'), needsRestart: false };
   }
   if (t3Running && instance.driver === 'antigravity' && runtime?.authStatus === 'authenticated') {
     if (runtime.authUsesKeyring || (runtime.accountEmail && instance.boundAccountEmail &&
@@ -289,7 +311,7 @@ export function resolveProviderRowStatus(
       return { tone: 'warning', text: t('t3code.overview.accountMismatch'), needsRestart: Boolean(runtime.authUsesKeyring) };
     }
     if (!runtime.accountEmail) {
-      return { tone: 'pending', text: t('t3code.providerWorkspace.runtimePending'), needsRestart: false };
+      return unverified;
     }
   }
   if (instance.needsRepair) {
@@ -300,6 +322,7 @@ export function resolveProviderRowStatus(
     };
   }
   if (runtime?.source === 'staged') {
+    if (antigravity && t3Running && !bindingSinceBoot) return unverified;
     if (!t3Running || !bindingSinceBoot) {
       return {
         tone: 'pending',
@@ -371,6 +394,7 @@ export function resolveProviderRowStatus(
         pathTarget: pathTarget === 'codebuddy_cli' ? pathTarget : undefined,
       };
     }
+    if (antigravity) return unverified;
     if (!instance.bindingAppliedLive && bindingSinceBoot &&
         (!runtime?.checkedAt || isRuntimeOlderThanBinding(runtime, boundAt))) {
       return {
@@ -392,6 +416,7 @@ export function resolveProviderRowStatus(
 
 export interface T3codeAccountPlanBadgeProps {
   driver: T3CodeDriverKind;
+  accountId?: string;
   plan?: string;
   apiService?: boolean;
   antigravity?: Account;
@@ -401,6 +426,7 @@ export interface T3codeAccountPlanBadgeProps {
 
 export function T3codeAccountPlanBadge({
   driver,
+  accountId,
   plan,
   apiService,
   antigravity,
@@ -417,52 +443,16 @@ export function T3codeAccountPlanBadge({
       </span>
     );
   }
-  if (codex) {
-    return <CodexAccountPlanBadge account={codex} />;
-  }
-  if (claude) {
-    const label = getClaudePlanBadge(claude);
-    return (
-      <span className={`tier-badge ${getClaudePlanBadgeClass(claude)}`} title={label}>
-        {label}
-      </span>
-    );
-  }
-  if (driver === 'antigravity') {
-    const quotaSource = antigravity?.quota?.subscription_tier
-      ? antigravity.quota
-      : plan && plan !== 'UNKNOWN'
-        ? { subscription_tier: plan }
-        : undefined;
-    const badge = getAntigravityTierBadge(quotaSource);
-    const text = badge.label !== '—' ? badge.label : t('common.unknown');
-    return (
-      <span className={`tier-badge ${badge.className}`} title={badge.rawTier || text}>
-        {text}
-      </span>
-    );
-  }
-  if (driver === 'qoder' || driver === 'qoder_cn') {
-    const label = plan?.trim() || 'UNKNOWN';
-    return <span className={`tier-badge raw-value ${resolveQoderPlanBadgeClass(label)}`} title={label}>{label}</span>;
-  }
-  if (!plan?.trim() || plan.trim().toLowerCase() === 'unknown') {
-    return <span className="tier-badge t3code-plan-neutral" title={t('common.unknown')}>—</span>;
-  }
-  const label = plan;
-  const lower = label.toLowerCase();
-  const toneClass = [
-    [/enterprise/, 'enterprise'],
-    [/team/, 'team'],
-    [/trial/, 'trial'],
-    [/pro|max|ultimate|advanced|youth|vip/, 'pro'],
-    [/plus/, 'plus'],
-    [/free/, 'free'],
-  ] as const;
-  const className = toneClass.find(([pattern]) => pattern.test(lower))?.[1] ?? 't3code-plan-neutral';
+  if (driver === 'codex' && codex) return <CodexAccountPlanBadge account={codex} />;
+  const badge = driver === 'claudeAgent' && claude
+    ? getPlatformPlanBadge('claude_manager', claude, t)
+    : driver === 'antigravity' && antigravity?.quota?.subscription_tier
+      ? getPlatformPlanBadge('antigravity', antigravity, t)
+      : getSnapshotPlanBadge(driver, accountId, plan, t);
+  const raw = driver === 'qoder' || driver === 'qoder_cn' || driver === 'grok';
   return (
-    <span className={`tier-badge ${className}`} title={label}>
-      {label}
+    <span className={`tier-badge ${badge.className}${raw ? ' raw-value' : ''}`} title={badge.title || badge.label}>
+      {badge.label}
     </span>
   );
 }
@@ -475,6 +465,7 @@ export interface T3codeQuotaSectionProps {
   speedTokPerSec?: number;
   cacheHitPercent?: number;
   compact?: boolean;
+  cached?: boolean;
   allowQuotaOverflow?: boolean;
   emptyLabel?: string;
 }
@@ -487,13 +478,16 @@ export function T3codeQuotaSection({
   speedTokPerSec,
   cacheHitPercent,
   compact = false,
+  cached = false,
   allowQuotaOverflow = false,
   emptyLabel,
 }: T3codeQuotaSectionProps) {
   const { t } = useTranslation();
-  const maxItems = driver === 'antigravity' ? undefined : compact ? 2 : 4;
+  const hasPlatformPools = driver === 'codex' && windows.some(window => window.id.startsWith('acp:'));
+  const maxItems = driver === 'antigravity' || hasPlatformPools ? undefined : compact ? 2 : 4;
   const visibleWindows = pickSummaryWindows(driver, windows, maxItems, quotaSummaryGroups);
   const providerQuotaText = providerQuota ? formatCodexProviderQuota(providerQuota, t) : null;
+  const cachedLabel = cached ? t('common.shared.quota.cachedData') : null;
   const hasTelemetry =
     (typeof speedTokPerSec === 'number' && speedTokPerSec > 0) ||
     (typeof cacheHitPercent === 'number' && cacheHitPercent >= 0);
@@ -509,6 +503,7 @@ export function T3codeQuotaSection({
 
   return (
     <div className={`t3code-quota-list${compact ? ' is-compact' : ''}`}>
+      {cachedLabel && <span className="t3code-quota-reset" title={cachedLabel}>{cachedLabel}</span>}
       {visibleWindows.map((window) => {
         const { label: fullLabel, value, percent } = formatT3codeQuotaWindow(driver, window, t, allowQuotaOverflow);
         const weekly = t('settings.general.codexAppUiInjectionWeeklyLabel');

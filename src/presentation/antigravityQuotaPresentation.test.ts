@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { TFunction } from 'i18next';
 import type { Account, ModelQuota } from '../types/account';
+import { AccountAppearance } from '../components/platform/AccountAppearance';
 import { AntigravityQuotaSection } from '../components/AntigravityQuotaSection';
 import { buildAccountTierCounts, buildAccountTierFilterOptions } from '../utils/accountFilters';
 import {
@@ -140,9 +141,31 @@ test('Antigravity quota cells show percentages and reset times without a fee chi
   const html = renderToStaticMarkup(createElement(AntigravityQuotaSection, {
     items: getAntigravityQuotaDisplayItems(fixture, []), t,
   }));
-  assert.match(html, /Gemini · 5h<\/span>.*?ag-quota-cell-meter.*?82%.*?ag-quota-cell-reset/);
-  assert.match(html, /Gemini · Weekly<\/span>.*?ag-quota-cell-meter.*?49%.*?ag-quota-cell-reset/);
+  assert.match(html, /role="group" aria-label="Gemini"/);
+  assert.match(html, /title="Gemini · 5h">5h<\/span>.*?ag-quota-cell-meter.*?82%.*?ag-quota-cell-reset/);
+  assert.match(html, /title="Gemini · Weekly">Weekly<\/span>.*?ag-quota-cell-meter.*?49%.*?ag-quota-cell-reset/);
   assert.doesNotMatch(html, /quota-window-chip/);
+});
+
+test('only cards group paired quota windows, keeping independent models outside each pair', () => {
+  const items = getAntigravityQuotaDisplayItems(account([
+    model('3p-weekly', 53), model('gemini-5h', 82), model('gemini-weekly', 49),
+    model('gemini-carbon-wtu-weekly', 37),
+  ]), []);
+  const card = renderToStaticMarkup(createElement(AntigravityQuotaSection, { items, t }));
+  const classic = renderToStaticMarkup(createElement(AccountAppearance.Provider, { value: false },
+    createElement(AntigravityQuotaSection, { items, t })));
+  assert.doesNotMatch(classic, /ag-quota-family/);
+  assert.match(classic, />Gemini · 5h<.*?82%.*?>Gemini · Weekly<.*?49%.*?53%.*?37%/);
+  const groups = card.split('role="group" aria-label="');
+  assert.equal(groups.length, 3);
+  assert.match(groups[1], /^Gemini".*?>5h<.*?82%.*?>Weekly<.*?49%/);
+  assert.match(groups[2], /^Claude".*?>5h<.*?>—<.*?>Weekly<.*?53%/);
+  assert.match(card, /ag-quota-cell--full.*?Gemini 4 Carbon.*?37%/);
+
+  const list = renderToStaticMarkup(createElement(AntigravityQuotaSection, { items, isList: true, t }));
+  assert.doesNotMatch(list, /ag-quota-family/);
+  assert.match(list, />Gemini · 5h<.*?>Gemini · Weekly<.*?>Claude · 5h<.*?>Claude · Weekly</);
 });
 
 test('a confirmed exhausted Claude week makes the short window inactive across quota views', () => {
@@ -188,6 +211,30 @@ test('known quota summaries keep exhausted and unknown Gemini windows distinct f
   }
   assert.deepEqual(getAntigravityQuotaDisplayItems(account(models), []).map(({ key, percentage }) => [key, percentage]), [
     ['gemini:5h', 100], ['gemini:weekly', 80],
+  ]);
+});
+
+test('a weekly bucket cannot supply a missing 5h window on older snapshots', () => {
+  const fixture = account([model('gemini-weekly', 42), model('claude:weekly', 0)]);
+  const items = getAntigravityQuotaDisplayItems(fixture, []);
+  assert.deepEqual(items.map(({ key, percentage }) => [key, percentage]), [
+    ['claude:weekly', 0], ['gemini:weekly', 42],
+  ]);
+});
+
+test('free accounts never reuse a 5h bucket as weekly quota', () => {
+  const fixture = account([model('gemini:5h', 74), model('claude:5h', 48)]);
+  fixture.quota!.subscription_tier = 'FREE';
+  assert.deepEqual(getAntigravityQuotaDisplayItems(fixture, []), []);
+});
+
+test('legacy fallback skips dynamic pool IDs and keeps real model readings', () => {
+  const fixture = account([model('gemini-neon-weekly', 21), model('gemini-4-hydrogen', 65)]);
+  fixture.quota!.quota_summary_groups = [{
+    id: 'neon', name: 'Neon', windows: [{ id: 'gemini-neon-weekly', period: 'weekly', percentage: 21 }],
+  }];
+  assert.deepEqual(getAntigravityQuotaDisplayItems(fixture, []).map(({ key, percentage }) => [key, percentage]), [
+    ['gemini:5h', 65], ['gemini-neon:weekly', 21],
   ]);
 });
 
@@ -305,13 +352,49 @@ for (const isList of [false, true]) {
     const html = renderToStaticMarkup(createElement(AntigravityQuotaSection, { items, isList, t }));
     assert.match(html, /25%/);
     assert.doesNotMatch(html, /100%/);
-    assert.equal((html.match(/>—</g) || []).length, 3);
+    assert.doesNotMatch(html, /Claude/);
+    assert.equal((html.match(/>—</g) || []).length, 1);
     assert.equal((html.match(/style="width:/g) || []).length, 1);
+
+    const pairedItems = getAntigravityQuotaDisplayItems(account([model('gemini-5h', 25), model('3p-5h', 40)]), []);
+    const pairedHtml = renderToStaticMarkup(createElement(AntigravityQuotaSection, { items: pairedItems, isList, t }));
+    assert.match(pairedHtml, /Claude · 5h.*?40%/);
+    assert.equal((pairedHtml.match(/>—</g) || []).length, 2);
+    assert.equal((pairedHtml.match(/style="width:/g) || []).length, 2);
+
     const empty = renderToStaticMarkup(createElement(AntigravityQuotaSection, { items: [], isList, t }));
     assert.match(empty, /overview.noQuotaData/);
     assert.doesNotMatch(empty, /100%/);
   });
 }
+
+test('accounts without Claude or Gemini access omit unavailable bucket families', () => {
+  const geminiOnlyPaid = account([model('gemini-5h', 100), model('gemini-weekly', 99)]);
+  const geminiOnlyHtml = renderToStaticMarkup(
+    createElement(AntigravityQuotaSection, { items: getAntigravityQuotaDisplayItems(geminiOnlyPaid, []), t }),
+  );
+  assert.match(geminiOnlyHtml, /Gemini · 5h.*?100%/);
+  assert.match(geminiOnlyHtml, /Gemini · Weekly.*?99%/);
+  assert.doesNotMatch(geminiOnlyHtml, /Claude/);
+  assert.doesNotMatch(geminiOnlyHtml, />—</);
+
+  const geminiOnlyFree = account([model('gemini-weekly', 80)]);
+  geminiOnlyFree.quota!.subscription_tier = 'FREE';
+  const freeHtml = renderToStaticMarkup(
+    createElement(AntigravityQuotaSection, { items: getAntigravityQuotaDisplayItems(geminiOnlyFree, []), t }),
+  );
+  assert.match(freeHtml, /ag-quota-cell--full/);
+  assert.match(freeHtml, /Gemini · Weekly.*?80%/);
+  assert.doesNotMatch(freeHtml, /Claude/);
+
+  const claudeOnlyPaid = account([model('3p-5h', 70), model('3p-weekly', 90)]);
+  const claudeOnlyHtml = renderToStaticMarkup(
+    createElement(AntigravityQuotaSection, { items: getAntigravityQuotaDisplayItems(claudeOnlyPaid, []), t }),
+  );
+  assert.match(claudeOnlyHtml, /Claude · 5h.*?70%/);
+  assert.match(claudeOnlyHtml, /Claude · Weekly.*?90%/);
+  assert.doesNotMatch(claudeOnlyHtml, /Gemini/);
+});
 
 test('stale summary warns only on cached buckets, including shared presentation and previews', () => {
   const cached = account([model('gemini-5h', 25), model('gemini-pro-high', 40)], true);

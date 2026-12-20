@@ -307,6 +307,7 @@ struct RetryHost {
     refreshable: AtomicBool,
     refresh_fails: AtomicBool,
     owner_quota_exhausted: AtomicBool,
+    owner_quota_backup_available: AtomicBool,
     owner_quota_rejections: AtomicUsize,
     passthrough: AtomicBool,
     reasoning_budgets: Mutex<Vec<Option<super::super::execution::Execution>>>,
@@ -339,7 +340,11 @@ impl Host for RetryHost {
             if owner_quota_exhausted && request.preferred_account_id.as_deref() == Some("a") {
                 self.owner_quota_rejections.fetch_add(1, Ordering::Relaxed);
                 let mut error = ServiceError::new(429, "usage_limit_reached", "Fixture owner quota exhausted");
-                error.owner_quota = Some(OwnerQuotaRejection { wait: None, binding_unavailable: false });
+                error.owner_quota = Some(OwnerQuotaRejection {
+                    wait: None,
+                    binding_unavailable: false,
+                    backup_available: self.owner_quota_backup_available.load(Ordering::Acquire),
+                });
                 return Err(error);
             }
             let account = request.preferred_account_id.as_deref().unwrap_or_else(|| {
@@ -375,6 +380,7 @@ impl Host for RetryHost {
                 }),
             );
             Ok(Route {
+                session_affinity: None,
                 continuity_account_id: None,
                 installation_profile: None,
                 official_authorization_revision: None,
@@ -557,6 +563,7 @@ impl Fixture {
             refreshable: AtomicBool::new(true),
             refresh_fails: AtomicBool::new(false),
             owner_quota_exhausted: AtomicBool::new(false),
+            owner_quota_backup_available: AtomicBool::new(true),
             owner_quota_rejections: AtomicUsize::new(0),
             passthrough: AtomicBool::new(true),
             reasoning_budgets: Mutex::new(Vec::new()),
@@ -1140,4 +1147,64 @@ async fn websocket_connect_failures_stop_at_network_recovery_cap() {
     assert_eq!(fixture.first.attempts.load(Ordering::SeqCst), 2);
     assert_eq!(fixture.second.attempts.load(Ordering::SeqCst), 0);
     fixture.finish().await;
+}
+
+#[tokio::test]
+async fn switch_notice_websocket_uses_distinct_item_before_terminal() {
+    let fixture = Fixture::start(Behavior::Handshake(429), policy(), false).await;
+    let mut req = format!("ws://{}/v1/responses", fixture.handle.addr)
+        .into_client_request()
+        .unwrap();
+    req.headers_mut()
+        .insert("authorization", HeaderValue::from_static("Bearer local"));
+    req.headers_mut()
+        .insert("user-agent", HeaderValue::from_static("codex_cli_rs"));
+    let (mut socket, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+    socket
+        .send(ClientMessage::Text(request().to_string().into()))
+        .await
+        .unwrap();
+    let mut notices = vec![];
+    loop {
+        let msg = tokio::time::timeout(Duration::from_secs(5), socket.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        if let ClientMessage::Text(text) = msg {
+            let event: Value = serde_json::from_str(&text).unwrap();
+            if event["type"] == "response.output_item.done"
+                && event["item"]["phase"] == "commentary"
+            {
+                notices.push(event["item"].clone());
+            }
+            if event["type"] == "response.completed" {
+                assert_eq!(notices.len(), 1, "{event}");
+                assert_eq!(event["response"]["output"][0], notices[0]);
+                break;
+            }
+        }
+    }
+    let _ = socket.close(None).await;
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn reasoning_only_websocket_preserves_usage_and_never_replays() {
+    let event = json!({"type":"response.completed","response":{
+        "id":"resp_empty","status":"completed","output":[{"type":"reasoning","summary":[]}],
+        "usage":{"input_tokens":3,"output_tokens":14,"total_tokens":17}
+    }});
+    let fixture = Fixture::start(Behavior::FirstError(event),policy(),false).await;
+    let result = fixture.request(request(),1).await;
+    assert_eq!(result[0]["type"],"response.failed");
+    assert_eq!(result[0]["response"]["error"]["code"],"empty_response_output");
+    assert_eq!(result[0]["response"]["usage"]["output_tokens"],14);
+    assert_eq!(fixture.first.attempts.load(Ordering::SeqCst),1);
+    assert_eq!(fixture.second.attempts.load(Ordering::SeqCst),0);
+    let host = fixture.host.clone();
+    fixture.finish().await;
+    let reports = host.reports.lock().unwrap();
+    assert!(!reports[0].success);
+    assert_eq!(reports[0].usage.as_ref().unwrap()["output_tokens"],14);
 }

@@ -49,6 +49,12 @@ async fn native_image_route_once(
             "Hosted image tools are disabled for Responses requests",
         ));
     }
+    // The per-instance ACP grant limits conversation models. Image access
+    // comes from that profile's separate, explicit image source list.
+    let acp_image = host.profile_dir.is_some() && key.is_some_and(|k| k.workbuddy_delegate.is_some())
+        && !collection.image_generation_account_ids.is_empty();
+    let image_key = key.filter(|_| !acp_image);
+    let key = image_key;
     let model = native_image_requested_model(&collection, key, &request)?;
     let client_image_model = native_image_public_requested_model(&collection, key, &request);
     let ids = if caller.id == NATIVE_INTERNAL_CALLER {
@@ -90,7 +96,7 @@ async fn native_image_route_once(
         }
     }
     let mut accounts = host.load_routing_accounts(catalog_ids, false).await?;
-    let use_configured_main = request.responses_model.is_none()
+    let use_configured_main = acp_image || request.responses_model.is_none()
         || !matches!(
             collection.image_generation_model.trim(),
             "gpt-image-2" | "gpt-image-2.5"
@@ -114,8 +120,7 @@ async fn native_image_route_once(
             && !account.is_web_session_auth()
             && !request.excluded_account_ids.contains(&account.id)
             && !account.is_agent_identity_auth()
-            && !account.requires_reauth
-            && !codex_account::account_has_remote_api_auth_rejection(account)
+            && codex_account::api_account_auth_allows_routing(account)
             && native_quota_allows(&collection, account)
             && native_image_source_allowed(&collection, account, selection)
             && native_image_model_allowed_for_selection(
@@ -204,6 +209,8 @@ async fn native_image_route_once(
     let main_model = (!account.is_api_key_auth() && !direct).then(|| {
         native_image_main_model(&collection, responses_model.as_deref(), use_configured_main)
     });
+    let oauth_id = (!account.is_api_key_auth() && !request.force_refresh)
+        .then(|| account.id.clone());
     let mut route = native_route_for_reserved_account(
         host,
         &collection,
@@ -213,7 +220,10 @@ async fn native_image_route_once(
         account_permit,
         false,
     )
-    .await?;
+    .await.map_err(|error| match oauth_id {
+        Some(id) if error.oauth_preparation_failed() => error.with_local_rejected_account(id),
+        _ => error,
+    })?;
     native_commit_routing_cursor(host, &routing_namespace, &route.account_id);
     if let Some(permit) = image_permit {
         route.permit = Some(Arc::new((route.permit.take(), permit)));
@@ -489,7 +499,10 @@ fn native_prepare_image_body(
             && !is_free_plan_type(account.plan_type.as_deref())
     };
     if !allowed || native_image_tool_conflict(&body) {
-        native_strip_image_tools(&mut body);
+        let strip_functions = disabled || images_only
+            || collection.image_generation_account_policies.get(&account.id)
+                == Some(&CodexLocalAccessImageGenerationPolicy::Disabled);
+        native_strip_image_tools(&mut body, strip_functions);
     } else if !compact && !dedicated_image && !account.is_api_key_auth() {
         let model = body
             .get("model")
@@ -544,57 +557,63 @@ fn native_contains_image_tool(body: &Value) -> bool {
     })
 }
 
-fn native_image_tool_conflict(body: &Value) -> bool {
-    native_tool_groups(body)
-        .into_iter()
-        .filter_map(|group| group.get("tools").and_then(Value::as_array))
-        .flatten()
-        .any(|tool| {
-            let matches = |value: Option<&str>, expected: &str| {
-                value.is_some_and(|value| value.trim().eq_ignore_ascii_case(expected))
-            };
-            matches(
-                tool.get("name").and_then(Value::as_str),
-                "image_gen.imagegen",
-            ) || matches(
-                tool.pointer("/function/name").and_then(Value::as_str),
-                "image_gen.imagegen",
-            ) || (["name", "namespace"]
-                .iter()
-                .any(|key| matches(tool.get(*key).and_then(Value::as_str), "image_gen"))
-                && tool
-                    .get("tools")
-                    .and_then(Value::as_array)
-                    .is_some_and(|children| {
-                        children.iter().any(|child| {
-                            matches(child.get("name").and_then(Value::as_str), "imagegen")
-                                || matches(
-                                    child.pointer("/function/name").and_then(Value::as_str),
-                                    "imagegen",
-                                )
-                        })
-                    }))
+fn native_image_function(tool: &Value, inherited: bool) -> bool {
+    let namespace = inherited || tool["namespace"].as_str()
+        .is_some_and(|s| s.trim().eq_ignore_ascii_case("image_gen"));
+    [tool.as_str(), tool["name"].as_str(), tool.pointer("/function/name").and_then(Value::as_str)]
+        .into_iter().flatten().any(|name| {
+            name.trim().eq_ignore_ascii_case("image_gen.imagegen")
+                || (namespace && name.trim().eq_ignore_ascii_case("imagegen"))
         })
 }
 
-fn native_strip_image_tools(body: &mut Value) {
+fn native_image_namespace(tool: &Value) -> bool {
+    ["name", "namespace"].iter().any(|key| tool[*key].as_str()
+        .is_some_and(|s| s.trim().eq_ignore_ascii_case("image_gen")))
+}
+
+fn native_image_tool_conflict(body: &Value) -> bool {
+    native_tool_groups(body).into_iter()
+        .filter_map(|group| group["tools"].as_array()).flatten()
+        .any(|tool| native_image_function(tool, false)
+            || (native_image_namespace(tool) && tool["tools"].as_array()
+                .is_some_and(|children| children.iter().any(|child| native_image_function(child, true)))))
+}
+
+// When hosted generation conflicts with a client function, keep the client
+// function unless generation itself is disabled for the selected route.
+fn native_keep_non_image_tool(tool: &mut Value, disabled: bool) -> bool {
+    if tool["type"] == "image_generation"
+        || (disabled && tool["type"] == "tool" && tool["name"] == "image_generation")
+    {
+        return false;
+    }
+    if disabled && native_image_namespace(tool) {
+        if let Some(children) = tool.get_mut("tools").and_then(Value::as_array_mut) {
+            children.retain(|child| !native_image_function(child, true));
+            return !children.is_empty();
+        }
+    }
+    !disabled || !native_image_function(tool, false)
+}
+
+fn native_strip_image_tools(body: &mut Value, disabled: bool) {
     let Some(object) = body.as_object_mut() else {
         return;
     };
     if let Some(tools) = object.get_mut("tools").and_then(Value::as_array_mut) {
-        tools.retain(|tool| tool.get("type").and_then(Value::as_str) != Some("image_generation"));
+        tools.retain_mut(|tool| native_keep_non_image_tool(tool, disabled));
     }
     let mut drop_choice = false;
     if let Some(choice) = object.get_mut("tool_choice") {
-        drop_choice = choice.as_str() == Some("image_generation")
+        drop_choice = (disabled && native_image_function(choice, false))
+            || choice.as_str() == Some("image_generation")
             || choice.get("type").and_then(Value::as_str) == Some("image_generation")
             || (choice.get("type").and_then(Value::as_str) == Some("tool")
                 && choice.get("name").and_then(Value::as_str) == Some("image_generation"));
         if choice.get("type").and_then(Value::as_str) == Some("allowed_tools") {
             if let Some(tools) = choice.get_mut("tools").and_then(Value::as_array_mut) {
-                tools.retain(|tool| {
-                    tool.get("type").and_then(Value::as_str) != Some("image_generation")
-                });
+                tools.retain_mut(|tool| native_keep_non_image_tool(tool, disabled));
                 drop_choice |= tools.is_empty();
             }
         }
@@ -607,7 +626,7 @@ fn native_strip_image_tools(body: &mut Value) {
             .iter_mut()
             .filter(|item| item.get("type").and_then(Value::as_str) == Some("additional_tools"))
         {
-            native_strip_image_tools(item);
+            native_strip_image_tools(item, disabled);
         }
         input.retain(|item| {
             item.get("type").and_then(Value::as_str) != Some("additional_tools")
@@ -618,7 +637,7 @@ fn native_strip_image_tools(body: &mut Value) {
         });
     }
     if let Some(response) = object.get_mut("response") {
-        native_strip_image_tools(response);
+        native_strip_image_tools(response, disabled);
     }
     if body.get("tool_choice").and_then(Value::as_str) == Some("required")
         && !native_tool_groups(body).into_iter().any(|group| {
@@ -638,7 +657,7 @@ fn native_image_source_allowed(
     model: &str,
 ) -> bool {
     if native_is_chatgpt_plan_account(account)
-        || codex_account::is_workbuddy_upstream_provider(account)
+        || codex_account::acp_source(account).is_some()
     {
         return false;
     }
@@ -699,4 +718,25 @@ fn native_image_selection_model<'a>(
         "gpt-image-2" | "gpt-image-2.5" => collection.image_generation_model.trim(),
         _ => requested,
     }
+}
+
+#[cfg(test)]
+#[test]
+fn regression_image_choice_and_nested_declarations() {
+    let original = json!({"response":{
+        "tools":[{"type":"function","function":{"name":"image_gen.imagegen"}},
+            {"type":"function","name":"imagegen","namespace":"other"},
+            {"type":"image_generation"}],
+        "tool_choice":{"type":"allowed_tools","tools":[
+            {"name":"image_gen.imagegen"},{"name":"inspect"}]}
+    }});
+    let mut enabled = original.clone();
+    native_strip_image_tools(&mut enabled, false);
+    assert_eq!(enabled["response"]["tools"].as_array().unwrap().len(), 2);
+    assert!(native_image_tool_conflict(&enabled));
+    let mut disabled = original;
+    native_strip_image_tools(&mut disabled, true);
+    assert!(!native_image_tool_conflict(&disabled));
+    assert_eq!(disabled["response"]["tools"][0]["namespace"], "other");
+    assert_eq!(disabled["response"]["tool_choice"]["tools"], json!([{"name":"inspect"}]));
 }

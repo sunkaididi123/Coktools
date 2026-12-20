@@ -108,12 +108,24 @@ type ClientSocket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 async fn connect(fixture: &Fixture) -> ClientSocket {
+    connect_with_originator(fixture, None).await
+}
+
+async fn connect_with_originator(
+    fixture: &Fixture,
+    originator: Option<&'static str>,
+) -> ClientSocket {
     let mut request = format!("ws://{}/v1/responses", fixture.handle.addr)
         .into_client_request()
         .unwrap();
     request
         .headers_mut()
         .insert("authorization", HeaderValue::from_static("Bearer local"));
+    if let Some(originator) = originator {
+        request
+            .headers_mut()
+            .insert("originator", HeaderValue::from_static(originator));
+    }
     tokio_tungstenite::connect_async(request).await.unwrap().0
 }
 
@@ -360,6 +372,100 @@ async fn websocket_local_owner_quota_rejection_allows_safe_connection_replay() {
         assert_eq!(replay["input"][2]["content"], "next turn");
     }
     let _ = socket.close(None).await;
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn websocket_owner_quota_after_reconnect_requests_full_context_for_backup() {
+    let fixture = Fixture::start(
+        Behavior::Continuation {
+            error: invalid_previous(),
+            delayed: false,
+            business: None,
+            always: false,
+        },
+        policy(),
+        false,
+    )
+    .await;
+    let mut first = connect(&fixture).await;
+    let mut full = root();
+    first
+        .send(ClientMessage::Text(full.to_string().into()))
+        .await
+        .unwrap();
+    let events = terminal(&mut first).await;
+    let completed = &events.last().unwrap()["response"];
+    assert_eq!(completed["id"], "completed");
+    first.close(None).await.unwrap();
+    {
+        let db = rusqlite::Connection::open(fixture.path.join("identity.sqlite")).unwrap();
+        assert_eq!(
+            db.execute(
+                "DELETE FROM native_rebuild_checkpoints_v1 WHERE response=?1",
+                ["completed"],
+            )
+            .unwrap(),
+            1
+        );
+    }
+    fixture
+        .host
+        .owner_quota_exhausted
+        .store(true, Ordering::Release);
+
+    let scenarios = [
+        (false, Some("Codex Desktop"), 429, "usage_limit_reached"),
+        (true, None, 429, "usage_limit_reached"),
+        (
+            true,
+            Some("Codex Desktop"),
+            400,
+            "previous_response_not_found",
+        ),
+    ];
+    for (backup_available, originator, status, code) in scenarios {
+        fixture
+            .host
+            .owner_quota_backup_available
+            .store(backup_available, Ordering::Release);
+        let mut resumed = connect_with_originator(&fixture, originator).await;
+        resumed
+            .send(ClientMessage::Text(next().to_string().into()))
+            .await
+            .unwrap();
+        let events = terminal(&mut resumed).await;
+        assert_eq!(events.last().unwrap()["status"], status, "{events:?}");
+        assert_eq!(events.last().unwrap()["error"]["code"], code, "{events:?}");
+        assert_eq!(fixture.first.requests.lock().unwrap().len(), 1);
+        assert_eq!(fixture.second.attempts.load(Ordering::SeqCst), 0);
+    }
+
+    // Codex retries a missing previous response on a fresh socket with full input.
+    let input = full["input"].as_array_mut().unwrap();
+    input.extend(completed["output"].as_array().unwrap().iter().cloned());
+    input.push(next()["input"][0].clone());
+    let mut retry = connect_with_originator(&fixture, Some("Codex Desktop")).await;
+    retry
+        .send(ClientMessage::Text(full.to_string().into()))
+        .await
+        .unwrap();
+    let events = terminal(&mut retry).await;
+    assert_eq!(events.last().unwrap()["response"]["id"], "completed-b");
+    {
+        let first_requests = fixture.first.requests.lock().unwrap();
+        let backup_requests = fixture.second.requests.lock().unwrap();
+        assert_eq!(first_requests.len(), 1);
+        assert_eq!(backup_requests.len(), 1);
+        let (headers, replay) = &backup_requests[0];
+        assert_eq!(replay["input"], full["input"]);
+        assert_eq!(replay["instructions"], full["instructions"]);
+        assert_eq!(replay["tools"], full["tools"]);
+        assert!(replay.get("previous_response_id").is_none());
+        assert_ne!(headers["session-id"], first_requests[0].0["session-id"]);
+        assert_ne!(headers["thread-id"], first_requests[0].0["thread-id"]);
+    }
+    let _ = retry.close(None).await;
     fixture.finish().await;
 }
 
@@ -752,5 +858,138 @@ async fn cancelled_continuation_does_not_start_recovery() {
         .unwrap();
     assert_eq!(fixture.first.requests.lock().unwrap().len(), 2);
     assert_eq!(fixture.second.attempts.load(Ordering::SeqCst), 0);
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn websocket_reasoning_tracks_each_turn_and_each_recovery_frame_without_payloads() {
+    use crate::modules::codex_native_api::diagnostics::RecordedEffort;
+    let fixture = Fixture::start(
+        Behavior::Continuation {
+            error: invalid_previous(),
+            delayed: false,
+            business: None,
+            always: false,
+        },
+        policy(),
+        false,
+    )
+    .await;
+    let mut socket = connect(&fixture).await;
+    let mut first = root();
+    first["reasoning"] = json!({"effort": "max"});
+    let mut second = next();
+    second["reasoning"] = json!({"effort": "disabled"});
+    for body in [first, second] {
+        socket
+            .send(ClientMessage::Text(body.to_string().into()))
+            .await
+            .unwrap();
+        let events = terminal(&mut socket).await;
+        assert_eq!(events.last().unwrap()["type"], "response.completed");
+    }
+    let _ = socket.close(None).await;
+    {
+        let sent = fixture.first.requests.lock().unwrap();
+        let reports = fixture.host.reports.lock().unwrap();
+        let first = reports.first().unwrap().diagnostics.as_ref().unwrap();
+        assert_eq!(
+            first.attempts[0].client_reasoning.unwrap().mode,
+            RecordedEffort::Max
+        );
+        let report = reports.last().unwrap();
+        assert_eq!(report.reasoning_effort.as_deref(), Some("disabled"));
+        let last = report.diagnostics.as_ref().unwrap();
+        assert!(last.payloads.is_empty());
+        assert_eq!(last.attempts.len(), 2);
+        assert_eq!(sent.len(), 3);
+        for (attempt, (_, wire)) in last.attempts.iter().zip(&sent[1..]) {
+            assert_eq!(
+                attempt.client_reasoning.unwrap().mode,
+                RecordedEffort::Disabled
+            );
+            assert_eq!(
+                attempt.upstream_reasoning,
+                Some(ReasoningSnapshot::capture(wire))
+            );
+            assert_eq!(wire["reasoning"]["effort"], "disabled");
+        }
+    }
+    fixture.finish().await;
+}
+
+fn select_for_thread(fixture: &Fixture, thread: &str, account: &str) {
+    let mut conn = rusqlite::Connection::open(fixture.path.join("identity.sqlite")).unwrap();
+    crate::modules::codex_native_api::identity::thread_choice::set(
+        &mut conn,
+        "caller",
+        thread,
+        0,
+        Some(account),
+    )
+    .unwrap()
+    .unwrap();
+}
+
+#[tokio::test]
+async fn conversation_choice_keeps_websocket_on_selected_member_after_429() {
+    let fixture = Fixture::start(Behavior::Handshake(429), policy(), false).await;
+    let thread = uuid::Uuid::new_v4().to_string();
+    select_for_thread(&fixture, &thread, "a");
+    let mut body = root();
+    body["client_metadata"] = json!({"session_id":thread,"thread_id":thread});
+    let event = fixture.request(body, 1).await;
+    assert_eq!(event[0]["type"], "error", "{event:?}");
+    assert_eq!(event[0]["status"], 429);
+    assert_eq!(fixture.first.attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.second.attempts.load(Ordering::SeqCst), 0);
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn conversation_choice_next_websocket_turn_keeps_verified_context() {
+    let fixture = Fixture::start(
+        Behavior::Continuation {
+            error: invalid_previous(),
+            delayed: false,
+            business: None,
+            always: false,
+        },
+        ExecutionPolicy {
+            account_switch_rebuild: true,
+            ..policy()
+        },
+        false,
+    )
+    .await;
+    let thread = uuid::Uuid::new_v4().to_string();
+    let mut socket = connect(&fixture).await;
+    for (index, mut body) in [root(), next()].into_iter().enumerate() {
+        if index == 1 {
+            select_for_thread(&fixture, &thread, "b");
+        }
+        body["client_metadata"] = json!({"session_id":thread,"thread_id":thread});
+        socket
+            .send(ClientMessage::Text(body.to_string().into()))
+            .await
+            .unwrap();
+        let events = terminal(&mut socket).await;
+        assert_eq!(
+            events.last().unwrap()["type"],
+            "response.completed",
+            "turn {index} {events:?}"
+        );
+    }
+    assert_eq!(fixture.first.requests.lock().unwrap().len(), 1);
+    {
+        let calls = fixture.second.requests.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        let body = &calls[0].1;
+        assert!(body.get("previous_response_id").is_none(), "{body}");
+        for text in ["original context", "previous answer", "next turn"] {
+            assert!(body["input"].to_string().contains(text), "{body}");
+        }
+    }
+    let _ = socket.close(None).await;
     fixture.finish().await;
 }

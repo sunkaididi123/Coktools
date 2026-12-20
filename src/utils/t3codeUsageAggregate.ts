@@ -1,6 +1,5 @@
 import type {
   T3CodeUsageAccessRequest,
-  T3CodeUsageBucket,
   T3CodeUsageProviderKind,
   T3CodeUsageSourceScope,
   T3CodeUsageSummary,
@@ -63,6 +62,7 @@ export interface T3CodeAggregatedUsage {
   totalRecords: number;
   malformedRecords: number;
   hasRefreshingSources: boolean;
+  activeProviderFilter: string;
   availableProviders: T3CodeUsageProviderKind[];
   providers: T3CodeProviderSummaryRow[];
   periodKeys: string[];
@@ -72,8 +72,18 @@ export interface T3CodeAggregatedUsage {
   accessRequests: T3CodeUsageAccessRequest[];
 }
 
-export function normalizePathForScope(raw: string): string {
-  return raw.trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+function isWindowsScopePath(path: string): boolean {
+  return /^[a-z]:[\\/]|^[\\/]{2}[^\\/]+[\\/][^\\/]/i.test(path);
+}
+
+function normalizePathForScope(raw: string, windows: boolean): string {
+  // The usage RPC can report the same Windows directory with a verbatim path prefix.
+  const path = windows
+    ? raw.replace(/\\/g, '/').toLowerCase()
+      .replace(/^\/\/\?\/unc\//, '//')
+      .replace(/^\/\/\?\/(?=[a-z]:\/)/, '')
+    : raw;
+  return path.replace(/\/+$/, '') || '/';
 }
 
 export function isSourcePathWithinT3StateDir(
@@ -81,13 +91,13 @@ export function isSourcePathWithinT3StateDir(
   stateDir: string | undefined,
 ): boolean {
   if (!sourcePath || !stateDir) return false;
-  const normalizedSource = normalizePathForScope(sourcePath);
-  const normalizedState = normalizePathForScope(stateDir);
-  if (!normalizedSource || !normalizedState) return false;
-  return (
-    normalizedSource === normalizedState ||
-    normalizedSource.startsWith(`${normalizedState}/`)
-  );
+  const windows = isWindowsScopePath(stateDir);
+  if (windows !== isWindowsScopePath(sourcePath)) return false;
+
+  const normalizedSource = normalizePathForScope(sourcePath, windows);
+  const normalizedState = normalizePathForScope(stateDir, windows);
+  const descendantPrefix = normalizedState === '/' ? '/' : normalizedState + '/';
+  return normalizedSource === normalizedState || normalizedSource.startsWith(descendantPrefix);
 }
 
 /**
@@ -115,6 +125,37 @@ function enumerateDayRange(sinceDay: string, untilDay: string): string[] {
     days.push(new Date(ms).toISOString().slice(0, 10));
   }
   return days;
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+const ROLLING_HOURS = 24;
+const ZONED_ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+function hourlyChartPeriods(periods: Iterable<string>): string[] {
+  const observed = [...periods].sort();
+  if (observed.length < 2 || observed.length > ROLLING_HOURS) return observed;
+
+  const byTime = new Map<number, string>();
+  for (const period of observed) {
+    const time = ZONED_ISO_TIME.test(period) ? Date.parse(period) : NaN;
+    if (!Number.isFinite(time) || byTime.has(time)) return observed;
+    byTime.set(time, period);
+  }
+
+  // T3 Code's rolling buckets share a one-hour grid anchored to the request's
+  // start instant. Only fill gaps between reported buckets on that grid.
+  const times = [...byTime.keys()].sort((left, right) => left - right);
+  const first = times[0];
+  const last = times[times.length - 1];
+  if (last - first >= ROLLING_HOURS * HOUR_MS || times.some(time => (time - first) % HOUR_MS !== 0)) {
+    return observed;
+  }
+
+  const result: string[] = [];
+  for (let time = first; time <= last; time += HOUR_MS) {
+    result.push(byTime.get(time) ?? new Date(time).toISOString());
+  }
+  return result;
 }
 
 export function aggregateT3CodeUsage(
@@ -146,6 +187,7 @@ export function aggregateT3CodeUsage(
     totalRecords: 0,
     malformedRecords: 0,
     hasRefreshingSources: false,
+    activeProviderFilter: 'all',
     availableProviders: [],
     providers: [],
     periodKeys: [],
@@ -159,31 +201,34 @@ export function aggregateT3CodeUsage(
     return empty;
   }
 
-  const allProviderSet = new Set<T3CodeUsageProviderKind>();
-  for (const bucket of summary.buckets) {
-    allProviderSet.add(bucket.provider);
+  const scopedSources = options.sourceScope === 'all'
+    ? summary.sources
+    : summary.sources.filter((source) =>
+      isSourcePathWithinT3StateDir(source.fingerprint.resolvedHomePath, options.stateDir));
+  const scopedBuckets = options.sourceScope === 'all'
+    ? summary.buckets
+    : summary.buckets.filter((bucket) =>
+      isSourcePathWithinT3StateDir(bucket.sourcePath, options.stateDir));
+
+  const providersInScope = new Set<T3CodeUsageProviderKind>();
+  for (const bucket of scopedBuckets) {
+    providersInScope.add(bucket.provider);
   }
-  for (const source of summary.sources) {
+  for (const source of scopedSources) {
     if (source.distinctSessions > 0 || source.scannedFiles > 0) {
-      allProviderSet.add(source.fingerprint.provider);
+      providersInScope.add(source.fingerprint.provider);
     }
   }
 
-  const matchesScope = (path: string | undefined) =>
-    options.sourceScope === 'all' || isSourcePathWithinT3StateDir(path, options.stateDir);
-
-  const filteredSources = summary.sources.filter(
-    (source) =>
-      (options.providerFilter === 'all' ||
-        source.fingerprint.provider === options.providerFilter) &&
-      matchesScope(source.fingerprint.resolvedHomePath),
-  );
-
-  const filteredBuckets: T3CodeUsageBucket[] = summary.buckets.filter(
-    (bucket) =>
-      (options.providerFilter === 'all' || bucket.provider === options.providerFilter) &&
-      matchesScope(bucket.sourcePath),
-  );
+  const activeProviderFilter = providersInScope.has(options.providerFilter)
+    ? options.providerFilter
+    : 'all';
+  const filteredSources = activeProviderFilter === 'all'
+    ? scopedSources
+    : scopedSources.filter((source) => source.fingerprint.provider === activeProviderFilter);
+  const filteredBuckets = activeProviderFilter === 'all'
+    ? scopedBuckets
+    : scopedBuckets.filter((bucket) => bucket.provider === activeProviderFilter);
 
   const sourceSessionsByProvider = new Map<string, number>();
   let totalSourceSessions = 0;
@@ -372,7 +417,7 @@ export function aggregateT3CodeUsage(
     .sort((a, b) => b.costUsd - a.costUsd || b.totalTokens - a.totalTokens);
 
   const periodKeys = options.hourly
-    ? [...dayMap.keys()].sort()
+    ? hourlyChartPeriods(dayMap.keys())
     : (() => {
         const enumerated = enumerateDayRange(summary.sinceDay, summary.untilDay);
         if (enumerated.length > 0) return enumerated;
@@ -439,7 +484,8 @@ export function aggregateT3CodeUsage(
     totalRecords,
     malformedRecords,
     hasRefreshingSources,
-    availableProviders: [...allProviderSet].sort(),
+    activeProviderFilter,
+    availableProviders: [...providersInScope].sort(),
     providers,
     periodKeys,
     seriesByProvider,

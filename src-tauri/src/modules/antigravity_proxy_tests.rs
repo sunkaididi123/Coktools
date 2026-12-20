@@ -7,8 +7,7 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
-        static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let env = ENV_LOCK.lock()
+        let env = account::TEST_DATA_DIR_LOCK.lock()
             .unwrap_or_else(|e| e.into_inner());
         let root = tempfile::tempdir().unwrap();
         let keys = ["COCKPIT_TOOLS_TEST_DATA_DIR", "COCKPIT_TOOLS_DATA_DIR"];
@@ -133,12 +132,11 @@ async fn missing_store_preserves_legacy_then_clear_tombstone_prevents_resurrecti
         LaunchProxy::Follow
     );
     assert!(!get(account.id.clone()).await.unwrap().legacy_bound);
-    assert!(
-        super::super::codex_proxy_runtime::load(&route_id(&account.id))
-            .await
-            .unwrap()
-            .egress_proxy_disabled
-    );
+    let route = super::super::codex_proxy_runtime::load(&route_id(&account.id))
+        .await
+        .unwrap();
+    assert!(!route.egress_proxy_disabled);
+    assert!(route.egress_proxy_url.is_none());
 }
 
 #[tokio::test]
@@ -677,6 +675,23 @@ fn account_serialization_never_exposes_the_legacy_url_but_storage_keeps_it() {
             .as_deref(),
         Some("http://user:TOPSECRET@127.0.0.1:8080")
     );
+}
+
+#[test]
+fn follow_projection_keeps_unified_proxy_fallback_open() {
+    let follow = projection("follow", None, false);
+    assert!(!follow.egress_proxy_disabled);
+    assert!(follow.egress_proxy_url.is_none());
+
+    let legacy = projection("legacy", Some("http://127.0.0.1:8080".into()), false);
+    assert!(!legacy.egress_proxy_disabled);
+    assert_eq!(
+        legacy.egress_proxy_url.as_deref(),
+        Some("http://127.0.0.1:8080")
+    );
+
+    let direct = projection("direct", None, true);
+    assert!(direct.egress_proxy_disabled);
 }
 
 #[tokio::test]

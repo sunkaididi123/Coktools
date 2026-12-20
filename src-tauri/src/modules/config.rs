@@ -160,6 +160,9 @@ pub struct UserConfig {
     /// 自动刷新间隔（分钟），-1 表示禁用
     #[serde(default = "default_auto_refresh")]
     pub auto_refresh_minutes: i32,
+    /// 仅通过 agy 查询 Antigravity 配额，不回退旧接口或补查订阅等级。
+    #[serde(default)]
+    pub antigravity_quota_agy_only: bool,
     /// Codex 自动刷新间隔（分钟），-1 表示禁用
     #[serde(default = "default_codex_auto_refresh")]
     pub codex_auto_refresh_minutes: i32,
@@ -470,6 +473,9 @@ pub struct UserConfig {
     /// T3 Code 启动路径（为空则使用默认路径）
     #[serde(default = "default_t3code_app_path")]
     pub t3code_app_path: String,
+    /// Orca 启动路径（为空则使用默认路径）
+    #[serde(default = "default_orca_app_path")]
+    pub orca_app_path: String,
     /// Trae 启动路径（为空则使用默认路径）
     #[serde(default = "default_trae_app_path")]
     pub trae_app_path: String,
@@ -573,6 +579,8 @@ pub struct UserConfig {
     /// 是否启用自动切号
     #[serde(default = "default_auto_switch_enabled")]
     pub auto_switch_enabled: bool,
+    #[serde(default)]
+    pub auto_switch_weekly_reset_first: bool,
     /// 自动切号阈值（百分比），任意模型配额低于此值触发
     #[serde(default = "default_auto_switch_threshold")]
     pub auto_switch_threshold: i32,
@@ -615,6 +623,9 @@ pub struct UserConfig {
     /// 是否启用 Codex 自动切号
     #[serde(default = "default_codex_auto_switch_enabled")]
     pub codex_auto_switch_enabled: bool,
+    /// 仅在自动重启桌面实例时，允许中断并恢复运行中的回合。
+    #[serde(default)]
+    pub codex_auto_switch_while_running: bool,
     /// Codex 短周期自动切号阈值；缺少时长时用于 primary_window（百分比）
     #[serde(default = "default_codex_auto_switch_primary_threshold")]
     pub codex_auto_switch_primary_threshold: i32,
@@ -1050,6 +1061,7 @@ pub fn normalize_startup_page(value: &str) -> String {
         "qoder-cn",
         "zcode",
         "t3code",
+        "orca",
         "trae",
         "trae-solo",
         "trae-cn",
@@ -1209,6 +1221,9 @@ fn default_zcode_app_path() -> String {
     String::new()
 }
 fn default_t3code_app_path() -> String {
+    String::new()
+}
+fn default_orca_app_path() -> String {
     String::new()
 }
 fn default_trae_app_path() -> String {
@@ -1466,6 +1481,7 @@ impl Default for UserConfig {
             reduced_motion_enabled: default_reduced_motion_enabled(),
             ui_scale: default_ui_scale(),
             auto_refresh_minutes: default_auto_refresh(),
+            antigravity_quota_agy_only: false,
             codex_auto_refresh_minutes: default_codex_auto_refresh(),
             codex_auto_refresh_plan_types: default_codex_auto_refresh_plan_types(),
             codex_sync_wsl: default_codex_sync_wsl(),
@@ -1577,6 +1593,7 @@ impl Default for UserConfig {
             qoder_cli_path: String::new(),
             zcode_app_path: default_zcode_app_path(),
             t3code_app_path: default_t3code_app_path(),
+            orca_app_path: default_orca_app_path(),
             trae_app_path: default_trae_app_path(),
             trae_solo_app_path: default_trae_app_path(),
             trae_cn_app_path: default_trae_app_path(),
@@ -1621,6 +1638,7 @@ impl Default for UserConfig {
             antigravity_dual_switch_no_restart_enabled:
                 default_antigravity_dual_switch_no_restart_enabled(),
             auto_switch_enabled: default_auto_switch_enabled(),
+            auto_switch_weekly_reset_first: false,
             auto_switch_threshold: default_auto_switch_threshold(),
             auto_switch_claude_enabled: true,
             auto_switch_claude_threshold: None,
@@ -1636,6 +1654,7 @@ impl Default for UserConfig {
             auto_switch_account_scope_mode: default_auto_switch_account_scope_mode(),
             auto_switch_selected_account_ids: default_auto_switch_selected_account_ids(),
             codex_auto_switch_enabled: default_codex_auto_switch_enabled(),
+            codex_auto_switch_while_running: false,
             codex_auto_switch_primary_threshold: default_codex_auto_switch_primary_threshold(),
             codex_auto_switch_secondary_threshold: default_codex_auto_switch_secondary_threshold(),
             codex_auto_switch_account_scope_mode: default_codex_auto_switch_account_scope_mode(),
@@ -1738,6 +1757,12 @@ pub(crate) fn global_proxy_applies(config: &UserConfig, platform: Option<&str>) 
 }
 
 impl UserConfig {
+    pub(crate) fn allows_codex_active_switch(&self) -> bool {
+        self.codex_auto_switch_enabled
+            && self.codex_auto_switch_while_running
+            && self.codex_launch_on_switch
+    }
+
     pub(crate) fn platform_proxy_override(&self, platform: &str) -> Option<&PlatformProxyConfig> {
         self.platform_proxies.get(platform).filter(|proxy| proxy.enabled)
     }
@@ -2905,6 +2930,13 @@ pub(super) fn menu_bar_left_click_opens_main_window() -> bool {
     get_runtime_state()
         .read()
         .is_ok_and(|state| state.user_config.menu_bar_left_click_opens_main_window)
+}
+
+pub(super) fn antigravity_quota_agy_only() -> bool {
+    get_runtime_state()
+        .read()
+        .map(|state| state.user_config.antigravity_quota_agy_only)
+        .unwrap_or(false)
 }
 
 pub(crate) fn get_codex_proxy_direct_hosts() -> Vec<String> {

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Ellipsis, ListFilter } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useEscCloseTopmost } from '../hooks/useEscClose';
+import { containsWithScrollbar } from '../utils/scrollbarContainment';
 import { AccountToolbarActionLimit } from './AccountOverviewToolbar';
 
 interface ResponsiveDisclosureProps {
@@ -45,12 +46,14 @@ export function ResponsiveDisclosure({
   useEffect(() => {
     if (!panelOpen) return;
     const closeOutside = (event: PointerEvent) => {
-      if (event !== internalPointer.current && event.target instanceof Node && !root.current?.contains(event.target)) {
+      if (event !== internalPointer.current && event.target instanceof Node
+        && !containsWithScrollbar(root.current, event.target)
+        && !containsWithScrollbar(panel.current, event.target)) {
         setOpen(false);
       }
     };
     const closeOnMove = (event: Event) => {
-      if (event.target instanceof Node && panel.current?.contains(event.target)) return;
+      if (event.target instanceof Node && containsWithScrollbar(panel.current, event.target)) return;
       setOpen(false);
     };
     document.addEventListener('pointerdown', closeOutside);
@@ -117,6 +120,10 @@ export function ResponsiveDisclosure({
       onClick={portalOpen ? (event) => {
         if (event.target instanceof Element && event.target.closest('button')) {
           event.stopPropagation();
+          const rowTrigger = trigger.current;
+          if (rowTrigger?.isConnected && event.currentTarget.contains(document.activeElement)) {
+            rowTrigger.focus({ preventScroll: true });
+          }
           setOpen(false);
         }
       } : undefined}

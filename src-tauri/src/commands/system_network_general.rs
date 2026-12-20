@@ -391,6 +391,7 @@ pub fn get_general_config(app: tauri::AppHandle) -> Result<GeneralConfig, String
         reduced_motion_enabled: user_config.reduced_motion_enabled,
         ui_scale: user_config.ui_scale,
         auto_refresh_minutes: user_config.auto_refresh_minutes,
+        antigravity_quota_agy_only: user_config.antigravity_quota_agy_only,
         codex_auto_refresh_minutes: user_config.codex_auto_refresh_minutes,
         codex_auto_refresh_plan_types: user_config.codex_auto_refresh_plan_types,
         codex_sync_wsl: user_config.codex_sync_wsl,
@@ -508,6 +509,9 @@ pub fn get_general_config(app: tauri::AppHandle) -> Result<GeneralConfig, String
         t3code_app_path: modules::process::normalize_windows_user_facing_path(
             &user_config.t3code_app_path,
         ),
+        orca_app_path: modules::process::normalize_windows_user_facing_path(
+            &user_config.orca_app_path,
+        ),
         trae_app_path: modules::process::normalize_windows_user_facing_path(
             &user_config.trae_app_path,
         ),
@@ -563,6 +567,7 @@ pub fn get_general_config(app: tauri::AppHandle) -> Result<GeneralConfig, String
         antigravity_dual_switch_no_restart_enabled: user_config
             .antigravity_dual_switch_no_restart_enabled,
         auto_switch_enabled: user_config.auto_switch_enabled,
+        auto_switch_weekly_reset_first: user_config.auto_switch_weekly_reset_first,
         auto_switch_threshold: user_config.auto_switch_threshold,
         auto_switch_claude_enabled: user_config.auto_switch_claude_enabled,
         auto_switch_claude_threshold: user_config.auto_switch_claude_threshold,
@@ -578,6 +583,7 @@ pub fn get_general_config(app: tauri::AppHandle) -> Result<GeneralConfig, String
         auto_switch_account_scope_mode: user_config.auto_switch_account_scope_mode,
         auto_switch_selected_account_ids: user_config.auto_switch_selected_account_ids,
         codex_auto_switch_enabled: user_config.codex_auto_switch_enabled,
+        codex_auto_switch_while_running: user_config.codex_auto_switch_while_running,
         codex_auto_switch_primary_threshold: user_config.codex_auto_switch_primary_threshold,
         codex_auto_switch_secondary_threshold: user_config.codex_auto_switch_secondary_threshold,
         codex_auto_switch_account_scope_mode: user_config.codex_auto_switch_account_scope_mode,
@@ -762,15 +768,6 @@ pub fn patch_general_config(
         }
     };
 
-    if t3code_injection_changed && new_config.t3code_app_ui_injection_enabled {
-        std::thread::spawn(|| {
-            if let Err(error) = modules::t3code_app_injection::restore_running_instances() {
-                modules::logger::log_warn(&format!(
-                    "[T3 Code Injection] 恢复运行实例失败: {error}"
-                ));
-            }
-        });
-    }
     if t3code_injection_changed || language_changed {
         modules::t3code_app_injection::notify_config_changed();
     }

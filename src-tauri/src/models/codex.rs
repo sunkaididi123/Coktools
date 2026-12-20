@@ -265,6 +265,11 @@ pub struct CodexAccount {
     /// 外部供应商适配器类型，例如 `zcode_api_key`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_credential_kind: Option<String>,
+    /// Only public catalog metadata and instance preferences. Never copy the source tokens.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acp_models: Vec<crate::models::codex_local_access::AcpPoolModel>,
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub acp_launch_settings: std::collections::HashMap<String, crate::models::codex_local_access::AcpLaunchSettings>,
     /// 上游凭据来自 Grok 平台账号（OAuth）的供应商账号。
     ///
     /// 该账号自身不带上游 API Key：本地网关会把绑定的 Grok 平台账号的 OAuth
@@ -531,6 +536,12 @@ pub struct CodexAuthFile {
 /// auth.json 中的 tokens 字段
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CodexAuthTokens {
+    // Keep optional login metadata through the typed keyring round trip.
+    // Validate on projection so an unfamiliar shape cannot break login reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth_provenance: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_owner_id: Option<serde_json::Value>,
     pub id_token: String,
     pub access_token: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -707,6 +718,8 @@ impl CodexAccount {
             bound_oauth_use_local_gateway: false,
             api_credential_ref: None,
             api_credential_kind: None,
+            acp_models: Vec::new(),
+            acp_launch_settings: Default::default(),
             upstream_grok_account_id: None,
             api_service_source_account_id: None,
             official_registration_id: None,

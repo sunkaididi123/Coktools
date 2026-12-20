@@ -1,3 +1,5 @@
+import { hasGuideRequest } from '../components/account-guide/model';
+import { codexServiceModelScope } from "../utils/codexModelRoutingValue";
 import { openProxyManagement } from '../utils/proxyManagementNavigation';
 import { CodexDeviceRestrictions } from "../components/codex/CodexDeviceRestrictions";
 import { resolveCodexAccountDisplayName } from "../utils/codexAccountDisplayName";
@@ -37,7 +39,7 @@ import { useCodexTopLayoutPreference } from "../hooks/useCodexTopLayoutPreferenc
 
 import { codexPageRegistry } from '../components/codex/codexPageRegistry';
 
-export type CodexAccountsViewProps = ReturnType<typeof useCodexAccountsPageController>;
+export type CodexAccountsViewProps = ReturnType<typeof useCodexAccountsPageController> & { active: boolean };
 
 /** 渲染 CodexAccountsPage 的界面；业务状态与动作统一由 Controller 提供。 */
 export function CodexAccountsView(props: CodexAccountsViewProps) {
@@ -134,6 +136,7 @@ export function CodexAccountsView(props: CodexAccountsViewProps) {
     updateCodexCliWorkingDir,
     wakeupPresetManagerSignal,
   } = props;
+  const serviceModelScope = useMemo(() => codexServiceModelScope(localAccessCollection), [localAccessCollection]);
   const [sessionUsageRequested, setSessionUsageRequested] = useState(false);
   useEffect(() => {
     if (activeTab !== "sessions") setSessionUsageRequested(false);
@@ -212,6 +215,10 @@ export function CodexAccountsView(props: CodexAccountsViewProps) {
   const cliLaunchAccount = cliLaunchModal?.target === "account"
     ? accounts.find((entry) => entry.id === cliLaunchModal.accountId)
     : undefined;
+  useEffect(() => {
+    if (props.active && hasGuideRequest('codex')) setActiveTab('overview');
+  }, [props.active, setActiveTab]);
+
   const cliLaunchPlan = cliLaunchAccount ? buildCodexAccountPresentation(cliLaunchAccount, t) : null;
 
   return (
@@ -1027,6 +1034,7 @@ export function CodexAccountsView(props: CodexAccountsViewProps) {
           instanceOptions={launchPreviewInstanceOptions}
           onInstanceChange={handleLaunchPreviewInstanceChange}
           mode="apiService"
+          serviceModelScope={serviceModelScope}
           oauthBinding={localAccessLaunchPreviewOAuthBinding}
           onBindOAuth={() => openLocalAccessOAuthBindingModal()}
           onReauthorizeOAuth={
@@ -1049,6 +1057,7 @@ export function CodexAccountsView(props: CodexAccountsViewProps) {
       {activeTab === "instances" && (
         <CodexInstancesContent
           accountsForSelect={sortedAccountsForInstances}
+          serviceModelScope={serviceModelScope}
           resolveLaunchPreviewSummary={buildAccountLaunchPreviewSummary}
           resolveLaunchPreviewActions={buildAccountLaunchPreviewActions}
           localAccessLaunchPreviewSummary={

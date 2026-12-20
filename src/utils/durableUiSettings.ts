@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { CODEX_PELICAN_MAX_PROMPT_LENGTH } from '../types/codexPelican';
 import { ALL_PLATFORM_IDS, type PlatformId } from '../types/platform';
 import { readClassicPlatformSections } from './sideNavPlatformEntries';
 import {
@@ -16,10 +17,13 @@ interface Snapshot {
 const bool = (value: string) => value === '0' || value === '1';
 export const FLOATING_CARD_PLATFORM_STORAGE_KEY = 'agtools.floating_card.platform';
 export const ANTIGRAVITY_LAUNCH_CLIENT_STORAGE_KEY = 'agtools.antigravity.launch_client.v1';
+export const ACCOUNT_STYLE_KEY = 'agtools.account_style.modern.v1';
 export const ANTIGRAVITY_COMMON_SETTINGS_VISIBLE_KEY = 'agtools.antigravity.common_settings_visible.v1';
 export const CODEBUDDY_CN_LAUNCH_MODE_STORAGE_KEY = 'agtools.codebuddy_cn.launch_mode.v1';
 export const T3CODE_PLATFORM_ORDER_STORAGE_KEY = 'agtools.t3code.platform_order.v1';
+export const ORCA_PLATFORM_ORDER_STORAGE_KEY = 'agtools.orca.platform_order.v1';
 export const CUSTOM_BROWSERS_KEY = 'agtools.codex.custom_browsers.v1';
+export const CODEX_PELICAN_PINNED_PROMPT_KEY = 'agtools.codex.pelican.pinned_prompt.v1';
 export const CODEX_ACCOUNT_BROWSER_PREFIX = 'agtools.codex.account_browser.v1.';
 export const AUTHORIZATION_BROWSER_PREFIX = 'agtools.authorization_browser.v1.';
 const topLayout = (value: string) => {
@@ -57,6 +61,10 @@ type SettingSpec = {
 
 const settings = {
   [CUSTOM_BROWSERS_KEY]: { valid: jsonArrayOrNull, portable: false },
+  [CODEX_PELICAN_PINNED_PROMPT_KEY]: {
+    valid: value => value === '' || (value.length <= CODEX_PELICAN_MAX_PROMPT_LENGTH && value.trim().length > 0),
+    portable: false,
+  },
   [FLOATING_CARD_PLATFORM_STORAGE_KEY]: {
     valid: (value: string) => ALL_PLATFORM_IDS.includes(value as PlatformId),
     portable: false,
@@ -79,6 +87,11 @@ const settings = {
     valid: value => value !== 'null' && jsonArrayOrNull(value),
     portable: false,
   },
+  [ORCA_PLATFORM_ORDER_STORAGE_KEY]: {
+    valid: value => value !== 'null' && jsonArrayOrNull(value),
+    portable: false,
+  },
+  'agtools.orca.flow_notice_collapsed': { valid: bool },
   'agtools.codex_show_code_review_quota': {
     valid: bool, event: 'agtools:codex-code-review-quota-visibility-changed', detail: (value: string | null) => value === '1',
   },
@@ -155,6 +168,7 @@ const settings = {
     valid: (value: string) => value === 'antigravity' || value === 'antigravity_ide' || value === 'cli',
     portable: false,
   },
+  [ACCOUNT_STYLE_KEY]: { valid: bool },
   [ANTIGRAVITY_COMMON_SETTINGS_VISIBLE_KEY]: { valid: bool },
   [CODEBUDDY_CN_LAUNCH_MODE_STORAGE_KEY]: {
     valid: (value: string) => value === 'desktop' || value === 'cli',
